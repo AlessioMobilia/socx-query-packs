@@ -6,7 +6,7 @@
   "description": "XQL queries over the xdr_data dataset. The time range is selected in the query editor, so it never appears in the query text.",
   "vendor": "Palo Alto Networks",
   "dialect": "xql",
-  "version": "2026-08-19",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
     "hostnames": [
@@ -58,30 +58,17 @@
       "body": "dataset = xdr_data\n| filter event_type = ENUM.NETWORK and {{field}} {{op}} ({{iocs}})\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name,\n         action_local_ip, action_remote_ip, action_remote_port\n| sort desc _time"
     },
     {
-      "id": "network-summary",
-      "name": "Connections summarised per host",
-      "group": "triage",
-      "description": "Scoping view: which endpoints talked to the indicators and how often.",
-      "byType": {
-        "IP": {
-          "field": "action_remote_ip",
-          "op": "in"
-        }
-      },
-      "body": "dataset = xdr_data\n| filter event_type = ENUM.NETWORK and {{field}} {{op}} ({{iocs}})\n| comp count() as hits, min(_time) as first_seen, max(_time) as last_seen\n       by agent_hostname, action_remote_ip\n| sort desc hits"
-    },
-    {
       "id": "dns-query",
       "name": "DNS queries for the domains",
       "group": "network/dns",
-      "description": "Endpoint DNS telemetry, which resolves before the proxy sees the request.",
+      "description": "Endpoint DNS telemetry, which resolves before the proxy sees the request. Subdomains of the indicators match too.",
       "byType": {
         "Domain": {
           "field": "dns_query_name",
-          "op": "in"
+          "op": "~="
         }
       },
-      "body": "dataset = xdr_data\n| filter event_type = ENUM.NETWORK and {{field}} {{op}} ({{iocs}})\n| fields _time, agent_hostname, actor_process_image_name, dns_query_name, action_remote_ip\n| sort desc _time"
+      "body": "dataset = xdr_data\n| filter {{field}} {{op}} \"(?i)(^|\\.){{iocs|regex}}\\.?$\"\n| fields _time, agent_hostname, actor_process_image_name, dns_query_name, action_remote_ip\n| sort desc _time"
     },
     {
       "id": "file-hash",
@@ -109,6 +96,10 @@
         "SHA256": {
           "field": "action_file_sha256",
           "op": "in"
+        },
+        "MD5": {
+          "field": "action_file_md5",
+          "op": "in"
         }
       },
       "body": "dataset = xdr_data\n| filter event_type = ENUM.FILE and {{field}} {{op}} ({{iocs}})\n| fields _time, agent_hostname, action_file_path, action_file_name, {{field}}, actor_process_image_name\n| sort desc _time"
@@ -117,7 +108,7 @@
       "id": "command-line",
       "name": "Indicators in a command line",
       "group": "files",
-      "description": "Regex match against the full command line of every process.",
+      "description": "Case insensitive match against the full command line of every process.",
       "byType": {
         "IP": {
           "field": "action_process_image_command_line",
@@ -132,7 +123,20 @@
           "op": "~="
         }
       },
-      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS and {{field}} ~= \"{{iocs|regex}}\"\n| fields _time, agent_hostname, actor_process_image_name, action_process_image_command_line\n| sort desc _time"
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS and action_process_image_command_line ~= \"(?i){{iocs|regex}}\"\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name, action_process_image_command_line\n| sort desc _time"
+    },
+    {
+      "id": "network-summary",
+      "name": "Connections summarised per host",
+      "group": "triage",
+      "description": "Scoping view: which endpoints talked to the indicators and how often.",
+      "byType": {
+        "IP": {
+          "field": "action_remote_ip",
+          "op": "in"
+        }
+      },
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.NETWORK and {{field}} {{op}} ({{iocs}})\n| comp count() as hits, min(_time) as first_seen, max(_time) as last_seen\n       by agent_hostname, action_remote_ip\n| sort desc hits"
     }
   ]
 }

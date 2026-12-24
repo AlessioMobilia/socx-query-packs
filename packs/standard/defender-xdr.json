@@ -3,168 +3,451 @@
   "id": "defender-xdr-standard",
   "kind": "standard",
   "name": "Microsoft Defender XDR — hunting playbook",
-  "description": "Recurring hunting queries that need no indicator. Every template is parameterised on a time range so it can be widened during an investigation.",
+  "description": "Recurring hunting queries that need no indicator. Every query takes a time range, and the endpoint ones can be scoped to a single device.",
   "vendor": "Microsoft",
   "dialect": "kql",
-  "version": "2026-08-21",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
-    "hostnames": ["security.microsoft.com", "securitycenter.windows.com"]
+    "hostnames": [
+      "security.microsoft.com",
+      "securitycenter.windows.com"
+    ]
   },
   "variables": [
-    { "id": "range", "label": "Time range", "default": "24h", "options": ["1h", "24h", "7d", "30d"] },
-    { "id": "device", "label": "Device name filter", "default": "", "description": "Leave empty for the whole estate, or type a device name to scope the hunt." }
+    {
+      "id": "range",
+      "label": "Time range",
+      "default": "24h",
+      "options": [
+        "1h",
+        "24h",
+        "7d",
+        "30d"
+      ]
+    },
+    {
+      "id": "device",
+      "label": "Device name filter",
+      "description": "Leave empty for the whole estate, or type the beginning of a device name to scope the endpoint hunts."
+    }
   ],
   "groups": [
-    { "id": "execution", "label": "Execution", "order": 10,
+    {
+      "id": "initial-access",
+      "label": "Initial access",
+      "order": 10
+    },
+    {
+      "id": "execution",
+      "label": "Execution",
+      "order": 20,
       "children": [
-        { "id": "office", "label": "Office and documents" },
-        { "id": "scripting", "label": "Scripting" },
-        { "id": "lolbin", "label": "Living off the land" }
-      ] },
-    { "id": "persistence", "label": "Persistence", "order": 20 },
-    { "id": "credentials", "label": "Credential access", "order": 30 },
-    { "id": "identity", "label": "Identity", "order": 40 },
-    { "id": "exfiltration", "label": "Collection and exfiltration", "order": 50 },
-    { "id": "impact", "label": "Impact and recovery inhibition", "order": 60 },
-    { "id": "hygiene", "label": "Hygiene", "order": 70 }
+        {
+          "id": "office",
+          "label": "Office and documents"
+        },
+        {
+          "id": "scripting",
+          "label": "Scripting"
+        },
+        {
+          "id": "lolbin",
+          "label": "Living off the land"
+        }
+      ]
+    },
+    {
+      "id": "persistence",
+      "label": "Persistence",
+      "order": 30
+    },
+    {
+      "id": "credentials",
+      "label": "Credential access",
+      "order": 40
+    },
+    {
+      "id": "evasion",
+      "label": "Defence evasion",
+      "order": 50
+    },
+    {
+      "id": "identity",
+      "label": "Identity",
+      "order": 60
+    },
+    {
+      "id": "email",
+      "label": "Email and collaboration",
+      "order": 70
+    },
+    {
+      "id": "exfiltration",
+      "label": "Collection and exfiltration",
+      "order": 80
+    },
+    {
+      "id": "impact",
+      "label": "Impact and recovery inhibition",
+      "order": 90
+    },
+    {
+      "id": "hygiene",
+      "label": "Hygiene",
+      "order": 100
+    }
   ],
   "templates": [
+    {
+      "id": "clickfix-run-dialog",
+      "name": "Commands pasted into the Run dialog (ClickFix)",
+      "group": "initial-access",
+      "description": "Fake CAPTCHA and \"fix this error\" pages persuade the user to paste a command into Win+R. Windows records it in the RunMRU key. Administrators do use the Run dialog, so read the command before escalating.",
+      "tags": [
+        "clickfix",
+        "phishing"
+      ],
+      "mitre": [
+        "T1204.004"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceRegistryEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"RegistryValueSet\"\n| where RegistryKey has \"RunMRU\"\n| where RegistryValueData has_any (\"powershell\", \"pwsh\", \"mshta\", \"cmd\", \"curl\", \"msiexec\", \"wscript\", \"rundll32\", \"http\")\n| project Timestamp, DeviceName, InitiatingProcessAccountName, Command = RegistryValueData\n| sort by Timestamp desc"
+    },
+    {
+      "id": "clicked-through-warning",
+      "name": "Users who clicked through a Safe Links warning",
+      "group": "initial-access",
+      "description": "The user saw the block page and continued anyway. Check the sign-ins of the account in the minutes after the click.",
+      "tags": [
+        "phishing"
+      ],
+      "mitre": [
+        "T1566.002"
+      ],
+      "requiresIocs": false,
+      "body": "UrlClickEvents\n| where Timestamp > ago({{var:range}})\n| where IsClickedThrough == true\n| project Timestamp, AccountUpn, Workload, Url, ThreatTypes, DetectionMethods, IPAddress, NetworkMessageId\n| sort by Timestamp desc"
+    },
+    {
+      "id": "webshell-child-process",
+      "name": "Web server processes spawning a shell",
+      "group": "initial-access",
+      "description": "A web server or an application pool that starts a command interpreter is the classic trace of a web shell or of an exploited application. Some management panels do it legitimately: baseline them by command line.",
+      "tags": [
+        "webshell"
+      ],
+      "mitre": [
+        "T1505.003",
+        "T1190"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where InitiatingProcessFileName in~ (\"w3wp.exe\", \"httpd.exe\", \"nginx.exe\", \"php-cgi.exe\", \"tomcat9.exe\", \"tomcat10.exe\", \"java.exe\", \"UMWorkerProcess.exe\")\n| where FileName in~ (\"cmd.exe\", \"powershell.exe\", \"pwsh.exe\", \"whoami.exe\", \"net.exe\", \"net1.exe\", \"nltest.exe\", \"certutil.exe\", \"bitsadmin.exe\", \"cscript.exe\", \"wscript.exe\")\n| project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FileName, ProcessCommandLine, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+    },
     {
       "id": "office-spawns-shell",
       "name": "Office applications spawning a shell or script host",
       "group": "execution/office",
-      "description": "The classic maldoc execution chain. Very few legitimate reasons exist for Word or Excel to launch PowerShell.",
+      "description": "The classic malicious document chain. Very few legitimate reasons exist for Word or Excel to launch PowerShell.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where InitiatingProcessFileName in~ (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\", \"msaccess.exe\", \"onenote.exe\")\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\", \"regsvr32.exe\", \"curl.exe\", \"bitsadmin.exe\")\n| project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FileName, ProcessCommandLine, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where InitiatingProcessFileName in~ (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\", \"msaccess.exe\", \"mspub.exe\", \"onenote.exe\")\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\", \"regsvr32.exe\", \"curl.exe\", \"bitsadmin.exe\")\n| project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FileName, ProcessCommandLine, InitiatingProcessCommandLine\n| sort by Timestamp desc"
     },
     {
       "id": "powershell-encoded",
       "name": "PowerShell with an encoded command",
       "group": "execution/scripting",
-      "description": "Encoded commands are legitimate in automation but rare interactively; review the decoded payload for every hit.",
+      "description": "Matches every accepted abbreviation of -EncodedCommand and shows the decoded text. Management agents use it too, so compare the decoded command rather than the count.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\")\n| where ProcessCommandLine matches regex @\"(?i)\\s-[eE^]{1,2}[ncodeman]*\\s+[A-Za-z0-9+/=]{20,}\"\n| project Timestamp, DeviceName, AccountName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\")\n| extend Payload = extract(@'(?i)\\s[-/]e(?:c|n[codeman]*)?\\s+\"?([A-Za-z0-9+/=]{20,})', 1, ProcessCommandLine)\n| where isnotempty(Payload)\n| extend Decoded = replace_regex(base64_decode_tostring(Payload), @\"\\x00\", \"\")\n| project Timestamp, DeviceName, AccountName, Decoded, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
     },
     {
       "id": "powershell-suspicious-args",
       "name": "PowerShell with download or bypass arguments",
       "group": "execution/scripting",
-      "description": "Catches the download cradles that do not bother to encode themselves.",
+      "description": "Download cradles and policy bypasses that do not bother to encode themselves, grouped so that a scripted task shows up as one line.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1105"
+      ],
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\")\n| where ProcessCommandLine has_any (\"DownloadString\", \"DownloadFile\", \"Invoke-WebRequest\", \"iwr \", \"Net.WebClient\", \"BypassExecutionPolicy\", \"-ep bypass\", \"-nop\", \"FromBase64String\", \"IEX\", \"Invoke-Expression\")\n| summarize Hits = count(), Commands = make_set(ProcessCommandLine, 5) by DeviceName, AccountName\n| sort by Hits desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"powershell.exe\", \"pwsh.exe\")\n| where ProcessCommandLine has_any (\"DownloadString\", \"DownloadFile\", \"DownloadData\", \"Invoke-WebRequest\", \"Invoke-RestMethod\", \"iwr\", \"irm\", \"WebClient\", \"FromBase64String\", \"IEX\", \"Invoke-Expression\")\n     or ProcessCommandLine matches regex @\"(?i)\\s[-/]e(p|x[a-z]*)\\s+(bypass|unrestricted)\"\n| summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Commands = make_set(ProcessCommandLine, 5)\n          by DeviceName, AccountName, InitiatingProcessFileName\n| sort by Hits desc"
     },
     {
       "id": "lolbin-download",
       "name": "Living off the land binaries used to download",
       "group": "execution/lolbin",
-      "description": "certutil, bitsadmin, curl and friends fetching a remote payload.",
+      "description": "certutil, bitsadmin, curl and similar signed binaries given a remote address.",
+      "tags": [
+        "lolbin"
+      ],
+      "mitre": [
+        "T1105",
+        "T1218"
+      ],
+      "reference": "https://lolbas-project.github.io/",
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where FileName in~ (\"certutil.exe\", \"bitsadmin.exe\", \"curl.exe\", \"wget.exe\", \"mshta.exe\", \"regsvr32.exe\", \"rundll32.exe\", \"msiexec.exe\", \"installutil.exe\")\n| where ProcessCommandLine has_any (\"http://\", \"https://\", \"ftp://\", \"\\\\\\\\\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName\n| sort by Timestamp desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"certutil.exe\", \"bitsadmin.exe\", \"curl.exe\", \"wget.exe\", \"mshta.exe\", \"regsvr32.exe\", \"rundll32.exe\", \"msiexec.exe\", \"installutil.exe\")\n| where ProcessCommandLine matches regex @\"(?i)(https?|ftp)://\"\n     or (FileName in~ (\"rundll32.exe\", \"regsvr32.exe\", \"msiexec.exe\") and ProcessCommandLine matches regex @\"\\s\\\\\\\\[^\\\\\\s]+\\\\\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName\n| sort by Timestamp desc"
     },
     {
       "id": "execution-from-temp",
       "name": "Executables launched from temporary or user folders",
       "group": "execution/lolbin",
-      "description": "Payloads normally run from Temp, Downloads, AppData or the recycle bin rather than from Program Files.",
+      "description": "Payloads normally run from Temp, Downloads, AppData or the recycle bin rather than from Program Files. The rarest files come first; installers and updaters are the expected noise.",
+      "tags": [
+        "prevalence"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1036.005"
+      ],
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where FolderPath has_any (@\"\\\\AppData\\\\Local\\\\Temp\\\\\", @\"\\\\Downloads\\\\\", @\"\\\\AppData\\\\Roaming\\\\\", @\"\\\\$Recycle.Bin\\\\\", @\"C:\\\\Users\\\\Public\\\\\", @\"\\\\Windows\\\\Temp\\\\\")\n| where FileName endswith \".exe\" or FileName endswith \".scr\" or FileName endswith \".dll\"\n| summarize Executions = count(), Devices = dcount(DeviceName), Hosts = make_set(DeviceName, 10)\n          by FileName, FolderPath, SHA256\n| sort by Executions desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FolderPath has_any (@\"AppData\\Local\\Temp\", @\"AppData\\Roaming\", \"Downloads\", \"$Recycle.Bin\", @\"Users\\Public\", @\"Windows\\Temp\", \"PerfLogs\")\n| summarize Executions = count(), Devices = dcount(DeviceId), Hosts = make_set(DeviceName, 10),\n            FirstSeen = min(Timestamp), Command = take_any(ProcessCommandLine)\n          by FileName, FolderPath, SHA256, Company = ProcessVersionInfoCompanyName\n| sort by Devices asc, Executions asc"
+    },
+    {
+      "id": "rmm-tools",
+      "name": "Remote management tools in use",
+      "group": "execution/lolbin",
+      "description": "Remote access software is a favourite foothold of ransomware affiliates because it is signed and rarely blocked. Anything your IT department does not own deserves a call.",
+      "tags": [
+        "rmm",
+        "ransomware"
+      ],
+      "mitre": [
+        "T1219.002"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"anydesk.exe\", \"teamviewer.exe\", \"screenconnect.clientservice.exe\", \"screenconnect.windowsclient.exe\", \"atera_agent.exe\", \"ateraagent.exe\", \"splashtopstreamer.exe\", \"srservice.exe\", \"rustdesk.exe\", \"meshagent.exe\", \"netsupport.exe\", \"client32.exe\", \"tacticalrmm.exe\", \"logmein.exe\", \"supremo.exe\", \"quickassist.exe\")\n| summarize Executions = count(), Devices = dcount(DeviceId), Hosts = make_set(DeviceName, 20), Accounts = make_set(AccountName, 20),\n            FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by FileName, FolderPath\n| sort by Devices asc"
     },
     {
       "id": "new-service",
       "name": "Services installed",
       "group": "persistence",
-      "description": "New service creation is both a persistence and a lateral movement signal.",
+      "description": "A new service is both a persistence and a lateral movement signal. Service creation needs the \"Audit Security System Extension\" policy on the device.",
+      "mitre": [
+        "T1543.003",
+        "T1569.002"
+      ],
       "requiresIocs": false,
-      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType == \"ServiceInstalled\"\n| extend ServiceName = tostring(AdditionalFields.ServiceName), ImagePath = tostring(AdditionalFields.ImagePath)\n| project Timestamp, DeviceName, InitiatingProcessAccountName, ServiceName, ImagePath, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"ServiceInstalled\"\n| extend Details = parse_json(AdditionalFields)\n| project Timestamp, DeviceName, InitiatingProcessAccountName, ServiceName = tostring(Details.ServiceName),\n          ServiceAccount = tostring(Details.ServiceAccount), FileName, FolderPath, InitiatingProcessCommandLine\n| sort by Timestamp desc"
     },
     {
       "id": "scheduled-task",
       "name": "Scheduled tasks created",
       "group": "persistence",
-      "description": "Includes both the schtasks command line and the native task registration event.",
+      "description": "Includes both the schtasks command line and the native task registration event, which also covers tasks created through the API.",
+      "mitre": [
+        "T1053.005"
+      ],
       "requiresIocs": false,
-      "body": "union\n  (DeviceProcessEvents\n   | where Timestamp > ago({{var:range}})\n   | where FileName =~ \"schtasks.exe\" and ProcessCommandLine has \"/create\"\n   | project Timestamp, DeviceName, AccountName, Detail = ProcessCommandLine),\n  (DeviceEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"ScheduledTaskCreated\"\n   | project Timestamp, DeviceName, AccountName = InitiatingProcessAccountName, Detail = tostring(AdditionalFields))\n| sort by Timestamp desc"
+      "body": "union\n  (DeviceProcessEvents\n   | where Timestamp > ago({{var:range}})\n   | where FileName =~ \"schtasks.exe\" and ProcessCommandLine has \"create\"\n   | project Timestamp, DeviceName, AccountName, Source = \"schtasks\", Detail = ProcessCommandLine),\n  (DeviceEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"ScheduledTaskCreated\"\n   | project Timestamp, DeviceName, AccountName = InitiatingProcessAccountName, Source = \"event\", Detail = tostring(AdditionalFields))\n| where DeviceName startswith \"{{var:device}}\"\n| sort by Timestamp desc"
     },
     {
       "id": "run-key-persistence",
       "name": "Autorun registry keys modified",
       "group": "persistence",
-      "description": "Writes into Run, RunOnce and the Winlogon shell keys.",
+      "description": "Writes into Run, RunOnce, Winlogon and Image File Execution Options. Software updates write here too: sort by process and look for the odd one.",
+      "mitre": [
+        "T1547.001",
+        "T1547.004",
+        "T1546.012"
+      ],
       "requiresIocs": false,
-      "body": "DeviceRegistryEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType in (\"RegistryValueSet\", \"RegistryKeyCreated\")\n| where RegistryKey has_any (@\"\\\\CurrentVersion\\\\Run\", @\"\\\\CurrentVersion\\\\RunOnce\", @\"\\\\Winlogon\", @\"\\\\CurrentVersion\\\\Explorer\\\\Shell Folders\", @\"\\\\Image File Execution Options\")\n| project Timestamp, DeviceName, InitiatingProcessAccountName, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName\n| sort by Timestamp desc"
+      "body": "DeviceRegistryEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType in (\"RegistryValueSet\", \"RegistryKeyCreated\")\n| where RegistryKey has_any (@\"CurrentVersion\\Run\", @\"CurrentVersion\\RunOnce\", @\"CurrentVersion\\Winlogon\", @\"Explorer\\Shell Folders\", \"Image File Execution Options\")\n| where isnotempty(RegistryValueData)\n| project Timestamp, DeviceName, InitiatingProcessAccountName, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
     },
     {
       "id": "lsass-access",
-      "name": "Processes reading LSASS memory",
+      "name": "Processes opening LSASS",
       "group": "credentials",
-      "description": "Credential dumping. Expect noise from legitimate security tooling: baseline it once and keep the exclusions in the query.",
+      "description": "A handle on LSASS is the step before dumping credentials. Security tooling does it all day: baseline it once and keep the exclusions in the query.",
+      "mitre": [
+        "T1003.001"
+      ],
       "requiresIocs": false,
-      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType == \"OpenProcessApiCall\"\n| where FileName =~ \"lsass.exe\"\n| where not (InitiatingProcessFileName in~ (\"MsMpEng.exe\", \"MsSense.exe\", \"csrss.exe\", \"wininit.exe\", \"services.exe\"))\n| project Timestamp, DeviceName, InitiatingProcessAccountName, InitiatingProcessFileName, InitiatingProcessFolderPath, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"OpenProcessApiCall\"\n| where FileName =~ \"lsass.exe\"\n| where InitiatingProcessFileName !in~ (\"MsMpEng.exe\", \"MsSense.exe\", \"SenseIR.exe\", \"csrss.exe\", \"wininit.exe\", \"services.exe\")\n| summarize Attempts = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Commands = make_set(InitiatingProcessCommandLine, 5)\n          by DeviceName, InitiatingProcessAccountName, InitiatingProcessFileName, InitiatingProcessFolderPath\n| sort by Attempts asc"
+    },
+    {
+      "id": "credential-dumping-tools",
+      "name": "Credential dumping command lines",
+      "group": "credentials",
+      "description": "Copies of LSASS memory, of the SAM and SECURITY hives or of the Active Directory database made with built-in tools. Hits outside a planned backup are an incident.",
+      "mitre": [
+        "T1003.001",
+        "T1003.002",
+        "T1003.003"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where (ProcessCommandLine has \"comsvcs\" and ProcessCommandLine has_any (\"MiniDump\", \"#24\"))\n     or (FileName in~ (\"procdump.exe\", \"procdump64.exe\") and ProcessCommandLine has \"lsass\")\n     or (FileName =~ \"reg.exe\" and ProcessCommandLine has_any (\"save\", \"export\") and ProcessCommandLine matches regex @\"(?i)(hklm|hkey_local_machine)\\\\(sam|security|system)\\b\")\n     or (FileName =~ \"ntdsutil.exe\" and ProcessCommandLine has_any (\"ifm\", \"snapshot\"))\n     or ProcessCommandLine has \"ntds.dit\"\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+    },
+    {
+      "id": "defender-tampering",
+      "name": "Microsoft Defender weakened or excluded",
+      "group": "evasion",
+      "description": "Exclusions added or protection switched off from a command line, together with the attempts that tamper protection blocked.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1685"
+      ],
+      "requiresIocs": false,
+      "body": "union\n  (DeviceProcessEvents\n   | where Timestamp > ago({{var:range}})\n   | where ProcessCommandLine has_any (\"Add-MpPreference\", \"Set-MpPreference\")\n   | where ProcessCommandLine has_any (\"ExclusionPath\", \"ExclusionProcess\", \"ExclusionExtension\", \"DisableRealtimeMonitoring\", \"DisableBehaviorMonitoring\", \"DisableIOAVProtection\", \"DisableScriptScanning\")\n   | project Timestamp, DeviceName, AccountName, Source = \"command line\", Detail = ProcessCommandLine),\n  (DeviceEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"TamperingAttempt\"\n   | project Timestamp, DeviceName, AccountName = InitiatingProcessAccountName, Source = \"tampering blocked\", Detail = strcat(InitiatingProcessCommandLine, \" \", RegistryKey, \" \", RegistryValueName))\n| where DeviceName startswith \"{{var:device}}\"\n| sort by Timestamp desc"
+    },
+    {
+      "id": "event-log-cleared",
+      "name": "Event logs cleared",
+      "group": "evasion",
+      "description": "Rare on a healthy estate. Clearing the Security log is almost always worth an incident.",
+      "mitre": [
+        "T1685.005"
+      ],
+      "requiresIocs": false,
+      "body": "union\n  (DeviceEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"SecurityLogCleared\"\n   | project Timestamp, DeviceName, AccountName = InitiatingProcessAccountName, Detail = ActionType),\n  (DeviceProcessEvents\n   | where Timestamp > ago({{var:range}})\n   | where (FileName =~ \"wevtutil.exe\" and ProcessCommandLine matches regex @\"(?i)\\s(cl|clear-log)\\s\")\n        or ProcessCommandLine has \"Clear-EventLog\"\n   | project Timestamp, DeviceName, AccountName, Detail = ProcessCommandLine)\n| where DeviceName startswith \"{{var:device}}\"\n| sort by Timestamp desc"
+    },
+    {
+      "id": "failed-logons",
+      "name": "Failed logons per account and source",
+      "group": "identity",
+      "description": "Triage table for brute force and spray activity against devices. An empty source means a local logon.",
+      "mitre": [
+        "T1110"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceLogonEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"LogonFailed\"\n| summarize Failures = count(), Devices = dcount(DeviceId), Reasons = make_set(FailureReason, 5),\n            FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by RemoteIP, AccountDomain, AccountName\n| where Failures > 5\n| sort by Failures desc"
+    },
+    {
+      "id": "spray-then-success",
+      "name": "Successful logon after repeated failures",
+      "group": "identity",
+      "description": "At least ten failures from one address, followed by a success from the same address. The accounts listed are the ones that got in.",
+      "mitre": [
+        "T1110.003",
+        "T1078"
+      ],
+      "requiresIocs": false,
+      "body": "let Logons = DeviceLogonEvents\n    | where Timestamp > ago({{var:range}})\n    | where DeviceName startswith \"{{var:device}}\"\n    | where isnotempty(RemoteIP);\nLogons\n| where ActionType == \"LogonFailed\"\n| summarize Failures = count(), FailedAccounts = dcount(AccountName), FirstFailure = min(Timestamp) by RemoteIP\n| where Failures >= 10\n| join kind=inner (\n    Logons\n    | where ActionType == \"LogonSuccess\"\n    | project SuccessTime = Timestamp, RemoteIP, DeviceName, AccountName, LogonType\n) on RemoteIP\n| where SuccessTime > FirstFailure\n| summarize Successes = count(), FirstSuccess = min(SuccessTime), Accounts = make_set(AccountName, 20), Hosts = make_set(DeviceName, 20)\n          by RemoteIP, Failures, FailedAccounts, FirstFailure\n| sort by Failures desc"
+    },
+    {
+      "id": "public-remote-logon",
+      "name": "Remote logons from public addresses",
+      "group": "identity",
+      "description": "Successful RDP or network logons coming straight from the internet. Every device in this list is reachable from outside.",
+      "tags": [
+        "exposure"
+      ],
+      "mitre": [
+        "T1133",
+        "T1021.001"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceLogonEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"LogonSuccess\" and RemoteIPType == \"Public\"\n| where LogonType in (\"RemoteInteractive\", \"Network\")\n| summarize Logons = count(), Accounts = make_set(AccountName, 20), FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by DeviceName, RemoteIP, LogonType\n| sort by Logons desc"
+    },
+    {
+      "id": "new-local-admin",
+      "name": "Accounts added to the local Administrators group",
+      "group": "identity",
+      "description": "Privilege escalation and persistence in one event. The group is matched by its well-known SID, so it works on localised versions of Windows.",
+      "mitre": [
+        "T1098.007",
+        "T1136.001"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"UserAccountAddedToLocalGroup\"\n| extend Details = parse_json(AdditionalFields)\n| where tostring(Details.GroupSid) == \"S-1-5-32-544\"\n| project Timestamp, DeviceName, AddedAccount = AccountName, AddedSid = AccountSid,\n          ChangedBy = InitiatingProcessAccountName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+    },
+    {
+      "id": "inbox-rules",
+      "name": "Inbox rules that forward, move or delete mail",
+      "group": "email",
+      "description": "Attackers hide the replies of a business email compromise with a rule. Look for short or symbolic names, and for a country the user does not normally work from.",
+      "tags": [
+        "bec"
+      ],
+      "mitre": [
+        "T1564.008",
+        "T1114.003"
+      ],
+      "reference": "https://learn.microsoft.com/defender-xdr/alert-grading-playbook-inbox-manipulation-rules",
+      "requiresIocs": false,
+      "body": "CloudAppEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType in (\"New-InboxRule\", \"Set-InboxRule\", \"UpdateInboxRules\", \"Set-Mailbox\")\n| extend Rule = tostring(RawEventData.Parameters)\n| where Rule has_any (\"ForwardTo\", \"RedirectTo\", \"ForwardAsAttachmentTo\", \"ForwardingSmtpAddress\", \"DeleteMessage\", \"MoveToFolder\")\n| project Timestamp, AccountDisplayName, ActionType, IPAddress, CountryCode, Isp, Rule\n| sort by Timestamp desc"
+    },
+    {
+      "id": "archive-staging",
+      "name": "Archives created by command line tools",
+      "group": "exfiltration",
+      "description": "Data staged before exfiltration usually gets compressed first. A password switch in the command line makes it far more interesting.",
+      "mitre": [
+        "T1560.001"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"7z.exe\", \"7za.exe\", \"7zr.exe\", \"rar.exe\", \"winrar.exe\", \"zip.exe\", \"tar.exe\", \"makecab.exe\")\n     or (FileName in~ (\"powershell.exe\", \"pwsh.exe\") and ProcessCommandLine has \"Compress-Archive\")\n| extend HasPassword = ProcessCommandLine matches regex @\"\\s-h?p\\S+\"\n| project Timestamp, DeviceName, AccountName, HasPassword, FileName, ProcessCommandLine, InitiatingProcessFileName\n| sort by HasPassword desc, Timestamp desc"
+    },
+    {
+      "id": "large-uploads",
+      "name": "High-volume outbound connection destinations",
+      "group": "exfiltration",
+      "description": "Ranks external destinations by number of successful connections. DeviceNetworkEvents has no byte count, so this is a triage signal rather than a measure of transferred volume.",
+      "mitre": [
+        "T1041",
+        "T1071"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceNetworkEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where RemoteIPType == \"Public\" and ActionType == \"ConnectionSuccess\"\n| summarize Connections = count(), Ports = make_set(RemotePort, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by DeviceName, RemoteIP, RemoteUrl, InitiatingProcessFileName\n| top 100 by Connections desc"
+    },
+    {
+      "id": "cloud-sync-exfiltration",
+      "name": "Cloud sync and transfer tools on the command line",
+      "group": "exfiltration",
+      "description": "rclone, AzCopy, WinSCP, MEGAcmd and command line upload clients, the tools most often seen before a data leak extortion.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1567.002",
+        "T1048"
+      ],
+      "requiresIocs": false,
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where FileName in~ (\"rclone.exe\", \"azcopy.exe\", \"winscp.exe\", \"winscp.com\", \"megacmd.exe\", \"mega-cmd.exe\", \"megasync.exe\", \"curl.exe\", \"scp.exe\", \"sftp.exe\")\n     or ProcessVersionInfoOriginalFileName =~ \"rclone.exe\"\n| where ProcessCommandLine has_any (\"copy\", \"sync\", \"move\", \"upload\", \"put\", \"--upload-file\", \"-T\", \"mega\", \"s3\", \"blob.core.windows.net\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
     },
     {
       "id": "shadow-copy-deletion",
       "name": "Shadow copies deleted or recovery disabled",
       "group": "impact",
       "description": "Late stage ransomware behaviour. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
       "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where (FileName =~ \"vssadmin.exe\" and ProcessCommandLine has \"delete\")\n     or (FileName =~ \"wmic.exe\" and ProcessCommandLine has \"shadowcopy\")\n     or (FileName =~ \"bcdedit.exe\" and ProcessCommandLine has_any (\"recoveryenabled\", \"bootstatuspolicy\"))\n     or (FileName =~ \"wbadmin.exe\" and ProcessCommandLine has \"delete\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine\n| sort by Timestamp desc"
-    },
-    {
-      "id": "failed-logons",
-      "name": "Failed logons per account and source",
-      "group": "identity",
-      "description": "Triage table for brute force and spray activity.",
-      "requiresIocs": false,
-      "body": "DeviceLogonEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType == \"LogonFailed\"\n| summarize Failures = count(), Devices = dcount(DeviceName), Accounts = dcount(AccountName),\n            FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by RemoteIP, AccountName\n| where Failures > 5\n| sort by Failures desc"
-    },
-    {
-      "id": "spray-then-success",
-      "name": "Successful logon after repeated failures",
-      "group": "identity",
-      "description": "The pattern that matters: many failures followed by a success from the same source.",
-      "requiresIocs": false,
-      "body": "DeviceLogonEvents\n| where Timestamp > ago({{var:range}})\n| summarize Failures = countif(ActionType == \"LogonFailed\"),\n            Successes = countif(ActionType == \"LogonSuccess\"),\n            FirstSeen = min(Timestamp), LastSeen = max(Timestamp),\n            Accounts = make_set(AccountName, 20)\n          by RemoteIP\n| where Failures >= 10 and Successes > 0\n| sort by Failures desc"
-    },
-    {
-      "id": "new-local-admin",
-      "name": "Accounts added to a local administrators group",
-      "group": "identity",
-      "description": "Privilege escalation and persistence in one event.",
-      "requiresIocs": false,
-      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType in (\"UserAccountAddedToLocalGroup\", \"UserAccountCreated\")\n| project Timestamp, DeviceName, ActionType, AccountName, AdditionalFields, InitiatingProcessAccountName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
-    },
-    {
-      "id": "archive-staging",
-      "name": "Archives created by command line tools",
-      "group": "exfiltration",
-      "description": "Data staged before exfiltration usually gets compressed first.",
-      "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where isempty(\"{{var:device}}\") or DeviceName =~ \"{{var:device}}\"\n| where FileName in~ (\"7z.exe\", \"7za.exe\", \"rar.exe\", \"winrar.exe\", \"zip.exe\", \"tar.exe\", \"makecab.exe\")\n     or (FileName in~ (\"powershell.exe\", \"pwsh.exe\") and ProcessCommandLine has \"Compress-Archive\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine\n| sort by Timestamp desc"
-    },
-    {
-      "id": "large-uploads",
-      "name": "High-volume outbound connection destinations",
-      "group": "exfiltration",
-      "description": "Ranks external destinations by successful connection count. DeviceNetworkEvents has no byte count, so this is a triage signal rather than a measure of transferred volume.",
-      "requiresIocs": false,
-      "body": "DeviceNetworkEvents\n| where Timestamp > ago({{var:range}})\n| where isempty(\"{{var:device}}\") or DeviceName =~ \"{{var:device}}\"\n| where RemoteIPType == \"Public\" and ActionType == \"ConnectionSuccess\"\n| summarize Connections = count(), Ports = make_set(RemotePort, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by DeviceName, RemoteIP, RemoteUrl, InitiatingProcessFileName\n| sort by Connections desc\n| take 100"
-    },
-    {
-      "id": "cloud-sync-exfiltration",
-      "name": "Cloud sync and transfer tools on the command line",
-      "group": "exfiltration",
-      "description": "Specific collection/exfiltration hunt for rclone, AzCopy, WinSCP, MEGAcmd and command-line upload clients.",
-      "requiresIocs": false,
-      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where isempty(\"{{var:device}}\") or DeviceName =~ \"{{var:device}}\"\n| where FileName in~ (\"rclone.exe\", \"azcopy.exe\", \"winscp.exe\", \"winscp.com\", \"megacmd.exe\", \"mega-cmd.exe\", \"curl.exe\", \"scp.exe\", \"sftp.exe\")\n| where ProcessCommandLine has_any (\"copy\", \"sync\", \"upload\", \"put \", \"--upload-file\", \"mega.nz\", \"s3:\", \"blob.core.windows.net\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+      "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where (FileName =~ \"vssadmin.exe\" and ProcessCommandLine has_any (\"delete\", \"resize\"))\n     or (FileName =~ \"wmic.exe\" and ProcessCommandLine has \"shadowcopy\")\n     or (FileName =~ \"bcdedit.exe\" and ProcessCommandLine has_any (\"recoveryenabled\", \"bootstatuspolicy\"))\n     or (FileName =~ \"wbadmin.exe\" and ProcessCommandLine has \"delete\")\n     or (FileName in~ (\"powershell.exe\", \"pwsh.exe\") and ProcessCommandLine has \"Win32_ShadowCopy\")\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName\n| sort by Timestamp desc"
     },
     {
       "id": "unremediated-detections",
       "name": "Antivirus detections that were not remediated",
       "group": "hygiene",
-      "description": "Detections where the action failed or was only partially applied — these silently stay on the estate.",
+      "description": "Detections where the action failed or was only partially applied. These stay on the estate silently.",
+      "tags": [
+        "hygiene"
+      ],
       "requiresIocs": false,
-      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where ActionType startswith \"AntivirusDetection\"\n| extend ThreatName = tostring(AdditionalFields.ThreatName), WasRemediated = tostring(AdditionalFields.WasRemediated)\n| where WasRemediated != \"true\"\n| project Timestamp, DeviceName, ThreatName, FolderPath, FileName, SHA256, WasRemediated\n| sort by Timestamp desc"
+      "body": "DeviceEvents\n| where Timestamp > ago({{var:range}})\n| where DeviceName startswith \"{{var:device}}\"\n| where ActionType == \"AntivirusDetection\"\n| extend Details = parse_json(AdditionalFields)\n| where tostring(Details.WasRemediated) =~ \"false\"\n| project Timestamp, DeviceName, ThreatName = tostring(Details.ThreatName), FolderPath, FileName, SHA256, SHA1\n| sort by Timestamp desc"
     }
   ]
 }

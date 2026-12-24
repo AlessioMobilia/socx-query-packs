@@ -49,10 +49,10 @@ four questions the template author should never have to think about:
 
 | Strategy | Rule | Used by |
 |---|---|---|
-| `backslash` | backslash-escape the quote and the backslash inside double quotes | KQL, SPL, LogScale, XQL, ES\|QL, S1QL |
+| `backslash` | backslash-escape the quote and the backslash inside double quotes | KQL, SPL, LogScale, XQL, ES\|QL, S1QL, Kibana KQL |
 | `sql-quote` | double the single quote | AQL, SQL |
-| `lucene` | backslash-escape `+ - && \|\| ! ( ) { } [ ] ^ " ~ * ? : \ /` | Lucene, Kibana KQL, Trend, Graylog |
-| `regex` | escape every regex metacharacter | grep, PowerShell, regex filters |
+| `lucene` | backslash-escape `+ - && \|\| ! ( ) { } [ ] ^ " ~ * ? : \ /` | Lucene, Trend, Graylog |
+| `regex` | escape every regex metacharacter; a quote becomes `.`, so it cannot close the surrounding string | grep, PowerShell, regex filters |
 | `json` | JSON string escaping | API payload templates |
 | `none` | no escaping — numeric or enumerated values only | NetWitness meta lists |
 

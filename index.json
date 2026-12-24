@@ -3,37 +3,10 @@
   "name": "SOCx community query packs",
   "description": "Default catalogue shipped with the SOCx browser extension. Every entry points at a self contained pack file; the extension fetches only the ones the analyst enables.",
   "homepage": "https://github.com/AlessioMobilia/socx-query-packs",
-  "version": "2026-08-22",
+  "version": "2026-12-24",
   "license": "MIT",
   "dialects": "dialects/dialects.json",
   "packs": [
-    {
-      "id": "defender-xdr-ioc",
-      "kind": "ioc",
-      "name": "Microsoft Defender XDR — IOC hunting",
-      "dialect": "kql",
-      "path": "packs/ioc/defender-xdr.json",
-      "templates": 12,
-      "verified": true
-    },
-    {
-      "id": "sentinel-ioc",
-      "kind": "ioc",
-      "name": "Microsoft Sentinel — IOC hunting",
-      "dialect": "kql",
-      "path": "packs/ioc/sentinel.json",
-      "templates": 9,
-      "verified": true
-    },
-    {
-      "id": "splunk-ioc",
-      "kind": "ioc",
-      "name": "Splunk — IOC hunting",
-      "dialect": "spl",
-      "path": "packs/ioc/splunk.json",
-      "templates": 10,
-      "verified": true
-    },
     {
       "id": "chronicle-ioc",
       "kind": "ioc",
@@ -41,15 +14,6 @@
       "dialect": "udm",
       "path": "packs/ioc/chronicle.json",
       "templates": 8,
-      "verified": true
-    },
-    {
-      "id": "crowdstrike-logscale-ioc",
-      "kind": "ioc",
-      "name": "CrowdStrike Falcon LogScale / NG-SIEM — IOC hunting",
-      "dialect": "logscale",
-      "path": "packs/ioc/crowdstrike-logscale.json",
-      "templates": 6,
       "verified": true
     },
     {
@@ -62,12 +26,30 @@
       "verified": true
     },
     {
+      "id": "crowdstrike-logscale-ioc",
+      "kind": "ioc",
+      "name": "CrowdStrike Falcon LogScale / NG-SIEM — IOC hunting",
+      "dialect": "logscale",
+      "path": "packs/ioc/crowdstrike-logscale.json",
+      "templates": 6,
+      "verified": true
+    },
+    {
+      "id": "defender-xdr-ioc",
+      "kind": "ioc",
+      "name": "Microsoft Defender XDR — IOC hunting",
+      "dialect": "kql",
+      "path": "packs/ioc/defender-xdr.json",
+      "templates": 17,
+      "verified": true
+    },
+    {
       "id": "elastic-ioc",
       "kind": "ioc",
       "name": "Elastic Security — IOC hunting",
       "dialect": "esql",
       "path": "packs/ioc/elastic.json",
-      "templates": 6,
+      "templates": 7,
       "verified": true
     },
     {
@@ -80,6 +62,33 @@
       "verified": false
     },
     {
+      "id": "misc-platforms-ioc",
+      "kind": "ioc",
+      "name": "Other platforms — IOC starters",
+      "dialect": "multiple",
+      "path": "packs/ioc/misc-platforms.json",
+      "templates": 19,
+      "verified": false
+    },
+    {
+      "id": "sentinel-ioc",
+      "kind": "ioc",
+      "name": "Microsoft Sentinel — IOC hunting",
+      "dialect": "kql",
+      "path": "packs/ioc/sentinel.json",
+      "templates": 11,
+      "verified": true
+    },
+    {
+      "id": "splunk-ioc",
+      "kind": "ioc",
+      "name": "Splunk — IOC hunting",
+      "dialect": "spl",
+      "path": "packs/ioc/splunk.json",
+      "templates": 12,
+      "verified": true
+    },
+    {
       "id": "trend-vision-one-ioc",
       "kind": "ioc",
       "name": "Trend Vision One — IOC hunting",
@@ -89,49 +98,13 @@
       "verified": false
     },
     {
-      "id": "misc-platforms-ioc",
-      "kind": "ioc",
-      "name": "Other platforms — IOC starters",
-      "dialect": "multiple",
-      "path": "packs/ioc/misc-platforms.json",
-      "templates": 17,
-      "verified": false
-    },
-    {
       "id": "defender-xdr-standard",
       "kind": "standard",
       "name": "Microsoft Defender XDR — hunting playbook",
       "dialect": "kql",
       "path": "packs/standard/defender-xdr.json",
-      "templates": 17,
+      "templates": 26,
       "verified": true
-    },
-    {
-      "id": "sentinel-standard",
-      "kind": "standard",
-      "name": "Microsoft Sentinel — hunting playbook",
-      "dialect": "kql",
-      "path": "packs/standard/sentinel.json",
-      "templates": 12,
-      "verified": true
-    },
-    {
-      "id": "splunk-standard",
-      "kind": "standard",
-      "name": "Splunk — hunting playbook",
-      "dialect": "spl",
-      "path": "packs/standard/splunk.json",
-      "templates": 13,
-      "verified": true
-    },
-    {
-      "id": "multi-platform-standard",
-      "kind": "standard",
-      "name": "Chronicle, CrowdStrike, Cortex, Elastic — hunting playbook",
-      "dialect": "multiple",
-      "path": "packs/standard/multi-platform.json",
-      "templates": 11,
-      "verified": false
     },
     {
       "id": "log-source-health-standard",
@@ -141,6 +114,33 @@
       "path": "packs/standard/log-source-health.json",
       "templates": 10,
       "verified": false
+    },
+    {
+      "id": "multi-platform-standard",
+      "kind": "standard",
+      "name": "Chronicle, CrowdStrike, Cortex, Elastic — hunting playbook",
+      "dialect": "multiple",
+      "path": "packs/standard/multi-platform.json",
+      "templates": 24,
+      "verified": false
+    },
+    {
+      "id": "sentinel-standard",
+      "kind": "standard",
+      "name": "Microsoft Sentinel — hunting playbook",
+      "dialect": "kql",
+      "path": "packs/standard/sentinel.json",
+      "templates": 18,
+      "verified": true
+    },
+    {
+      "id": "splunk-standard",
+      "kind": "standard",
+      "name": "Splunk — hunting playbook",
+      "dialect": "spl",
+      "path": "packs/standard/splunk.json",
+      "templates": 20,
+      "verified": true
     }
   ]
 }

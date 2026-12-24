@@ -192,6 +192,18 @@ for (const file of packFiles) {
       warn(file, `${label} points at group "${template.group}" which the pack does not declare`)
     }
 
+    if (!template.description || /^TODO/i.test(template.description)) {
+      fail(file, `${label} has no description`)
+    }
+    for (const technique of template.mitre ?? []) {
+      if (!/^T\d{4}(\.\d{3})?$/.test(technique)) {
+        fail(file, `${label} has an invalid ATT&CK technique "${technique}"`)
+      }
+    }
+    if (template.reference && !template.reference.startsWith("https://")) {
+      fail(file, `${label} must use an https reference`)
+    }
+
     const needsIocs = template.requiresIocs !== false
     if (expectedKind === "ioc" && !needsIocs) {
       fail(file, `${label} sets requiresIocs false inside an ioc pack`)
@@ -225,7 +237,9 @@ for (const file of packFiles) {
 
       for (const filter of filters) {
         const filterName = filter.split(":")[0].trim()
-        if (!KNOWN_FILTERS.has(filterName)) {
+        if (filterName === "quote") {
+          fail(file, `${label} uses the "quote" filter, which makes SOCx releases before 1.8 refuse the whole pack`)
+        } else if (!KNOWN_FILTERS.has(filterName)) {
           fail(file, `${label} uses unknown filter "${filterName}"`)
         }
       }

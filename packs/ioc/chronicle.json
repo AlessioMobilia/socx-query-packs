@@ -6,23 +6,51 @@
   "description": "UDM Search statements over the normalised Unified Data Model. Because UDM has no IN operator, every list is expanded into an OR chain — keep batches small.",
   "vendor": "Google",
   "dialect": "udm",
-  "version": "2026-08-21",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
-    "hostnames": ["backstory.chronicle.security", "chronicle.security"],
+    "hostnames": [
+      "backstory.chronicle.security",
+      "chronicle.security"
+    ],
     "note": "Google SecOps tenants are served on customer specific subdomains; add yours as a custom target."
   },
   "variables": [],
   "groups": [
-    { "id": "network", "label": "Network", "order": 10,
+    {
+      "id": "network",
+      "label": "Network",
+      "order": 10,
       "children": [
-        { "id": "flows", "label": "Flows" },
-        { "id": "dns", "label": "DNS" },
-        { "id": "http", "label": "HTTP" }
-      ] },
-    { "id": "files", "label": "Files", "order": 20 },
-    { "id": "identity", "label": "Identity", "order": 30 },
-    { "id": "email", "label": "Email", "order": 40 }
+        {
+          "id": "flows",
+          "label": "Flows"
+        },
+        {
+          "id": "dns",
+          "label": "DNS"
+        },
+        {
+          "id": "http",
+          "label": "HTTP"
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "label": "Files",
+      "order": 20
+    },
+    {
+      "id": "identity",
+      "label": "Identity",
+      "order": 30
+    },
+    {
+      "id": "email",
+      "label": "Email",
+      "order": 40
+    }
   ],
   "templates": [
     {
@@ -31,30 +59,80 @@
       "group": "network/flows",
       "description": "Matches the indicator as either endpoint of the flow. The time window comes from the console picker.",
       "byType": {
-        "IP": { "field": "target.ip", "op": "=" }
+        "IP": {
+          "field": "target.ip",
+          "op": "="
+        }
       },
       "body": "({{iocs|or-values}}) OR ({{iocs|or-values:principal.ip}})"
+    },
+    {
+      "id": "any-field",
+      "name": "Any event that mentions the indicators",
+      "group": "network/flows",
+      "description": "Uses the grouped fields of UDM Search, which look at every field of that kind at once. The one to run when you do not know which log source carries the indicator.",
+      "byType": {
+        "IP": {
+          "field": "ip",
+          "op": "="
+        },
+        "Domain": {
+          "field": "domain",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "SHA256": {
+          "field": "hash",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "SHA1": {
+          "field": "hash",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "MD5": {
+          "field": "hash",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "Email": {
+          "field": "email",
+          "op": "=",
+          "suffix": "nocase"
+        }
+      },
+      "body": "{{iocs|or-values}}"
     },
     {
       "id": "dns-question",
       "name": "DNS questions for the domains",
       "group": "network/dns",
-      "description": "Which asset resolved the domain, from any DNS log source Chronicle parses.",
+      "description": "Which asset resolved the domain or one of its subdomains, from any DNS log source Chronicle parses.",
       "byType": {
-        "Domain": { "field": "network.dns.questions.name", "op": "=", "suffix": "nocase" }
+        "Domain": {
+          "field": "network.dns.questions.name",
+          "op": "="
+        }
       },
-      "body": "metadata.event_type = \"NETWORK_DNS\" AND ({{iocs|or-values}})"
+      "body": "metadata.event_type = \"NETWORK_DNS\" AND {{field}} = /(^|\\.){{iocs|regex}}$/ nocase"
     },
     {
       "id": "http-host",
-      "name": "HTTP requests to the domains",
+      "name": "HTTP requests to the domains or URLs",
       "group": "network/http",
-      "description": "Proxy and web gateway events matched on the target hostname.",
+      "description": "Proxy and web gateway events. Domains match the target hostname, subdomains included; URLs match the beginning of the requested address.",
       "byType": {
-        "Domain": { "field": "target.hostname", "op": "=", "suffix": "nocase" },
-        "URL": { "field": "target.url", "op": "=", "suffix": "nocase" }
+        "Domain": {
+          "field": "target.hostname",
+          "op": "="
+        },
+        "URL": {
+          "field": "target.url",
+          "op": "="
+        }
       },
-      "body": "metadata.event_type = \"NETWORK_HTTP\" AND ({{iocs|or-values}})"
+      "body": "metadata.event_type = \"NETWORK_HTTP\" AND {{field}} != \"\" AND {{field}} = /(^|\\.){{iocs|regex}}([:\\/?#]|$)/ nocase"
     },
     {
       "id": "file-hash",
@@ -62,9 +140,21 @@
       "group": "files",
       "description": "Looks at the target file of any event type, which covers both creation and execution.",
       "byType": {
-        "SHA256": { "field": "target.file.sha256", "op": "=", "suffix": "nocase" },
-        "SHA1": { "field": "target.file.sha1", "op": "=", "suffix": "nocase" },
-        "MD5": { "field": "target.file.md5", "op": "=", "suffix": "nocase" }
+        "SHA256": {
+          "field": "target.file.sha256",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "SHA1": {
+          "field": "target.file.sha1",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "MD5": {
+          "field": "target.file.md5",
+          "op": "=",
+          "suffix": "nocase"
+        }
       },
       "body": "({{iocs|or-values}})"
     },
@@ -74,9 +164,21 @@
       "group": "files",
       "description": "Restricted to execution, so you can tell a dropped file from a run one.",
       "byType": {
-        "SHA256": { "field": "target.process.file.sha256", "op": "=", "suffix": "nocase" },
-        "SHA1": { "field": "target.process.file.sha1", "op": "=", "suffix": "nocase" },
-        "MD5": { "field": "target.process.file.md5", "op": "=", "suffix": "nocase" }
+        "SHA256": {
+          "field": "target.process.file.sha256",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "SHA1": {
+          "field": "target.process.file.sha1",
+          "op": "=",
+          "suffix": "nocase"
+        },
+        "MD5": {
+          "field": "target.process.file.md5",
+          "op": "=",
+          "suffix": "nocase"
+        }
       },
       "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND ({{iocs|or-values}})"
     },
@@ -86,7 +188,10 @@
       "group": "identity",
       "description": "Every authentication event, successful or not, coming from the indicators.",
       "byType": {
-        "IP": { "field": "principal.ip", "op": "=" }
+        "IP": {
+          "field": "principal.ip",
+          "op": "="
+        }
       },
       "body": "metadata.event_type = \"USER_LOGIN\" AND ({{iocs|or-values}})"
     },
@@ -94,26 +199,18 @@
       "id": "email-sender",
       "name": "Messages from the senders",
       "group": "email",
-      "description": "Requires an email security log source mapped to the UDM email fields.",
+      "description": "Requires an email security log source mapped to the UDM email fields. A domain matches every sender address that ends with it.",
       "byType": {
-        "Email": { "field": "network.email.from", "op": "=", "suffix": "nocase" },
-        "Domain": { "field": "network.email.from", "op": "=", "suffix": "nocase" }
+        "Email": {
+          "field": "network.email.from",
+          "op": "="
+        },
+        "Domain": {
+          "field": "network.email.from",
+          "op": "="
+        }
       },
-      "body": "metadata.event_type = \"EMAIL_TRANSACTION\" AND ({{iocs|or-values}})"
-    },
-    {
-      "id": "any-field",
-      "name": "Any UDM field mentions the indicators",
-      "group": "network/flows",
-      "description": "Broad sweep when you do not know which log source will carry the indicator. Slower, but Chronicle handles it well over short windows.",
-      "byType": {
-        "IP": { "field": "", "op": "" },
-        "Domain": { "field": "", "op": "" },
-        "URL": { "field": "", "op": "" },
-        "SHA256": { "field": "", "op": "" },
-        "Email": { "field": "", "op": "" }
-      },
-      "body": "{{iocs|or-terms}}"
+      "body": "metadata.event_type = \"EMAIL_TRANSACTION\" AND network.email.from = /(^|[@.]){{iocs|regex}}$/ nocase"
     }
   ]
 }

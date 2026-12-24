@@ -1,5 +1,9 @@
 # Template syntax
 
+This is what the generated JSON packs contain. In the Markdown sources
+`{{var:range}}` is written `<range|raw>`; everything else is the same. See
+[AUTHORING](AUTHORING.md).
+
 A template body is plain text in the target query language, with placeholders
 that SOCx fills in. The syntax is deliberately **not** a programming language:
 there are no conditionals, no loops and no expressions. A pack is data, never
@@ -38,6 +42,10 @@ Filters are appended with `|` and change how a value is rendered.
 | `upper` / `lower` | case folding | environments that store hashes uppercase |
 | `urlencode`, `base64`, `gzip_base64url` | encoding, only valid inside `open` | opening the query in a console |
 
+SOCx 1.8 adds `quote`, which renders a parameter as a string literal. **Do not
+use it in this catalogue**: earlier releases do not know it and refuse the whole
+pack. The validator rejects it.
+
 Filters chain left to right: `{{query|gzip_base64url}}`.
 
 ## Escaping
@@ -72,12 +80,28 @@ are `IP`, `Domain`, `URL`, `Email`, `ASN`, `MAC`, `CVE`, `SHA256`, `SHA1`, `MD5`
 }
 ```
 
-With a mixed workspace the engine renders **one query per bound type present**,
-so a list of IPs and domains produces two queries from a single template. Types
-that no template binds are reported back to the analyst as uncovered, rather
-than silently dropped.
+With a mixed workspace the engine merges the types into **one query** when it
+can, repeating the comparison for each type and joining the copies with `or`.
+Otherwise it renders one query per type. Types that no template binds are
+reported back to the analyst as uncovered, rather than silently dropped.
 
-`excludePrivate: true` drops RFC1918 and reserved addresses before rendering.
+### Writing a comparison that can be merged
+
+The engine repeats the text from `{{field}}` to the end of `{{iocs}}`, plus the
+closing brackets. Three rules keep the result correct on every release:
+
+- `{{field}} {{op}} ({{iocs}})` merges safely. Use `{{field}}` once.
+- **Never put the list inside quotes or a regex literal next to `{{field}}`**,
+  as in `{{field}} ~= "(?i){{iocs|regex}}"`. Releases up to 1.8.0 repeat it
+  without the closing part. When all types share the same field, write its name
+  in the body instead of `{{field}}`; otherwise use `{{field}}` twice, which
+  tells the engine to render one query per type.
+- Mind the precedence. In a Splunk search `OR` binds tighter than the implicit
+  `AND`, so `{{field}}=* ({{iocs|or-terms}})` must not be merged. Releases up to
+  1.8.0 also omit the brackets around the merged comparisons: when another
+  condition is joined with `or`, add them yourself.
+
+`excludePrivate: true` drops private and reserved IP addresses before rendering.
 Use it for egress hunts; leave it off when you are hunting internal hosts.
 
 A binding may also carry a `suffix`, appended after every comparison when the

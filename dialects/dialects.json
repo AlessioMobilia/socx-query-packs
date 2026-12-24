@@ -253,7 +253,7 @@
         "Elastic Security"
       ],
       "statementStyle": "boolean",
-      "escape": "lucene",
+      "escape": "backslash",
       "quote": "\"",
       "listStrategy": "or-expansion",
       "listOpen": "(",

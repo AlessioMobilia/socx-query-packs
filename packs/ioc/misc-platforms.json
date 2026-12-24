@@ -6,8 +6,9 @@
   "description": "One working starter query per remaining dialect: SentinelOne, QRadar, Rapid7 InsightIDR, Sumo Logic, Devo, Securonix, ArcSight, NetWitness, Graylog, osquery-style SQL, grep and PowerShell. Each template declares its own dialect, so a single pack covers them all.",
   "vendor": "Community",
   "dialect": "regex",
-  "version": "2026-08-21",
+  "version": "2026-12-24",
   "license": "MIT",
+  "verified": false,
   "variables": [],
   "groups": [
     {
@@ -68,15 +69,29 @@
       "name": "SentinelOne — requests to the domains",
       "group": "edr",
       "dialect": "s1ql",
-      "description": "Case insensitive substring match, so subdomains are caught too.",
+      "description": "Case insensitive substring match, so subdomains and full addresses are caught too.",
       "byType": {
         "Domain": {
           "field": "Url",
-          "op": "ContainsCIS"
+          "op": "In Contains Anycase"
         },
         "URL": {
           "field": "Url",
-          "op": "ContainsCIS"
+          "op": "In Contains Anycase"
+        }
+      },
+      "body": "{{field}} {{op}} ({{iocs}})"
+    },
+    {
+      "id": "sentinelone-dns",
+      "name": "SentinelOne — DNS lookups of the domains",
+      "group": "edr",
+      "dialect": "s1ql",
+      "description": "Catches endpoints that resolved the domain even when the connection failed.",
+      "byType": {
+        "Domain": {
+          "field": "DnsRequest",
+          "op": "In Contains Anycase"
         }
       },
       "body": "{{field}} {{op}} ({{iocs}})"
@@ -104,33 +119,35 @@
       "byType": {
         "Domain": {
           "field": "UTF8(payload)",
-          "op": "ILIKE"
+          "op": "IMATCHES"
         },
         "URL": {
           "field": "UTF8(payload)",
-          "op": "ILIKE"
+          "op": "IMATCHES"
         }
       },
-      "body": "SELECT QIDNAME(qid) AS event, sourceip, destinationip, UTF8(payload) AS raw, starttime\nFROM events\nWHERE {{field}} MATCHES '{{iocs|regex}}'\nORDER BY starttime DESC\nLAST 7 DAYS"
+      "body": "SELECT QIDNAME(qid) AS event, LOGSOURCENAME(logsourceid) AS source, sourceip, destinationip, username, UTF8(payload) AS raw, starttime\nFROM events\nWHERE UTF8(payload) IMATCHES '.*{{iocs|regex}}.*'\nORDER BY starttime DESC\nLAST 24 HOURS"
     },
     {
       "id": "insightidr-ip",
-      "name": "Rapid7 InsightIDR — events from the IP addresses",
+      "name": "Rapid7 InsightIDR — events involving the IP addresses",
       "group": "siem",
       "dialect": "leql",
+      "description": "Covers authentication events (source_ip) and firewall events (source and destination address). Select the log sets before running.",
       "byType": {
         "IP": {
           "field": "source_ip",
           "op": "IN"
         }
       },
-      "body": "where({{field}} {{op}} [{{iocs}}])"
+      "body": "where({{field}} {{op}} [{{iocs}}] OR source_address {{op}} [{{iocs}}] OR destination_address {{op}} [{{iocs}}])"
     },
     {
       "id": "sumo-ip",
-      "name": "Sumo Logic — messages mentioning the IP addresses",
+      "name": "Sumo Logic — messages mentioning the indicators",
       "group": "siem",
       "dialect": "sumo",
+      "description": "Keyword search, which Sumo Logic indexes: much faster than a regular expression. Narrow _sourceCategory before widening the time range.",
       "byType": {
         "IP": {
           "field": "_raw",
@@ -141,13 +158,14 @@
           "op": "matches"
         }
       },
-      "body": "_index=* \n| where _raw matches /{{iocs|regex}}/\n| count by _sourceCategory, _sourceHost\n| sort by _count"
+      "body": "_sourceCategory=* ({{iocs|or-terms}})\n| count by _sourceCategory, _sourceHost\n| sort by _count"
     },
     {
       "id": "devo-ip",
       "name": "Devo — web activity towards the IP addresses",
       "group": "siem",
       "dialect": "devo",
+      "description": "Web activity table. Change the table name to search firewall or proxy unions.",
       "byType": {
         "IP": {
           "field": "destinationIp",
@@ -161,6 +179,7 @@
       "name": "Securonix Spotter — activity involving the IP addresses",
       "group": "siem",
       "dialect": "spotter",
+      "description": "Activity index, matched on the destination address.",
       "byType": {
         "IP": {
           "field": "destinationaddress",
@@ -174,6 +193,7 @@
       "name": "ArcSight — events involving the IP addresses",
       "group": "siem",
       "dialect": "ccl",
+      "description": "Matches the address as source or destination in ESM filters and Logger searches.",
       "byType": {
         "IP": {
           "field": "destinationAddress",
@@ -201,6 +221,7 @@
       "name": "Graylog — messages involving the IP addresses",
       "group": "siem",
       "dialect": "lucene",
+      "description": "The field names depend on your pipelines: destination_ip and http_host are the common ones.",
       "byType": {
         "IP": {
           "field": "destination_ip",
@@ -224,19 +245,22 @@
           "field": "h.sha256",
           "op": "IN"
         },
+        "SHA1": {
+          "field": "h.sha1",
+          "op": "IN"
+        },
         "MD5": {
           "field": "h.md5",
           "op": "IN"
         }
       },
-      "body": "SELECT p.pid, p.name, p.path, p.cmdline, h.sha256, h.md5\nFROM processes p\nJOIN hash h ON h.path = p.path\nWHERE {{field}} {{op}} ({{iocs}})"
+      "body": "SELECT p.pid, p.name, p.path, p.cmdline, h.sha256, h.sha1, h.md5\nFROM processes p\nJOIN hash h ON h.path = p.path\nWHERE {{field}} {{op}} ({{iocs}})"
     },
     {
       "id": "grep-logs",
       "name": "grep — sweep a log directory",
       "group": "local",
-      "dialect": "regex",
-      "description": "The universal fallback: every indicator is regex escaped and joined into one alternation.",
+      "description": "The universal fallback: every indicator is escaped and joined into one alternation. For a URL, search its domain.",
       "byType": {
         "IP": {
           "field": "",
@@ -246,11 +270,15 @@
           "field": "",
           "op": ""
         },
-        "URL": {
+        "SHA256": {
           "field": "",
           "op": ""
         },
-        "SHA256": {
+        "SHA1": {
+          "field": "",
+          "op": ""
+        },
+        "MD5": {
           "field": "",
           "op": ""
         },
@@ -265,7 +293,7 @@
       "id": "ripgrep-logs",
       "name": "ripgrep — sweep a directory fast",
       "group": "local",
-      "dialect": "regex",
+      "description": "Same search with ripgrep, compressed logs included. For a URL, search its domain.",
       "byType": {
         "IP": {
           "field": "",
@@ -275,23 +303,31 @@
           "field": "",
           "op": ""
         },
-        "URL": {
+        "SHA256": {
           "field": "",
           "op": ""
         },
-        "SHA256": {
+        "SHA1": {
+          "field": "",
+          "op": ""
+        },
+        "MD5": {
+          "field": "",
+          "op": ""
+        },
+        "Email": {
           "field": "",
           "op": ""
         }
       },
-      "body": "rg -i --no-heading --line-number '{{iocs|regex}}' ."
+      "body": "rg -zi --no-heading --line-number '{{iocs|regex}}' ."
     },
     {
       "id": "powershell-eventlog",
       "name": "PowerShell — search the Windows event log",
       "group": "local",
       "dialect": "powershell",
-      "description": "Runs on a single host when no EDR telemetry is available.",
+      "description": "Runs on a single host when no EDR telemetry is available. Reading the Security log needs an elevated prompt.",
       "byType": {
         "IP": {
           "field": "Message",
@@ -304,15 +340,24 @@
         "SHA256": {
           "field": "Message",
           "op": "-match"
+        },
+        "SHA1": {
+          "field": "Message",
+          "op": "-match"
+        },
+        "MD5": {
+          "field": "Message",
+          "op": "-match"
         }
       },
-      "body": "Get-WinEvent -FilterHashtable @{ LogName='Security','System','Application'; StartTime=(Get-Date).AddDays(-7) } |\n  Where-Object { $_.Message -match '{{iocs|regex}}' } |\n  Select-Object TimeCreated, Id, LogName, Message |\n  Format-List"
+      "body": "$logs = 'Security', 'System', 'Application', 'Microsoft-Windows-Sysmon/Operational', 'Microsoft-Windows-PowerShell/Operational'\n$logs | ForEach-Object { Get-WinEvent -FilterHashtable @{ LogName = $_; StartTime = (Get-Date).AddDays(-7) } -ErrorAction SilentlyContinue } |\n  Where-Object { $_.Message -match '{{iocs|regex}}' } |\n  Select-Object TimeCreated, Id, LogName, Message |\n  Format-List"
     },
     {
       "id": "powershell-files",
       "name": "PowerShell — search files on disk",
       "group": "local",
       "dialect": "powershell",
+      "description": "Searches the IIS logs. Change the path for other log folders; for a URL, search its domain.",
       "byType": {
         "IP": {
           "field": "",
@@ -321,13 +366,31 @@
         "Domain": {
           "field": "",
           "op": ""
-        },
-        "URL": {
-          "field": "",
-          "op": ""
         }
       },
-      "body": "Select-String -Path 'C:\\inetpub\\logs\\*.log' -Pattern '{{iocs|regex}}' |\n  Select-Object Path, LineNumber, Line"
+      "body": "Get-ChildItem -Path 'C:\\inetpub\\logs' -Filter *.log -Recurse |\n  Select-String -Pattern '{{iocs|regex}}' |\n  Select-Object Path, LineNumber, Line"
+    },
+    {
+      "id": "powershell-file-hash",
+      "name": "PowerShell — find files on disk by hash",
+      "group": "local",
+      "dialect": "powershell",
+      "description": "Hashes every executable or script in the user profiles and compares it with the list. Slow on large disks: narrow the path when you can.",
+      "byType": {
+        "SHA256": {
+          "field": "SHA256",
+          "op": "-match"
+        },
+        "SHA1": {
+          "field": "SHA1",
+          "op": "-match"
+        },
+        "MD5": {
+          "field": "MD5",
+          "op": "-match"
+        }
+      },
+      "body": "Get-ChildItem -Path 'C:\\Users' -Recurse -File -Include *.exe, *.dll, *.ps1, *.js, *.vbs, *.hta, *.lnk -ErrorAction SilentlyContinue |\n  Get-FileHash -Algorithm {{field}} -ErrorAction SilentlyContinue |\n  Where-Object { $_.Hash {{op}} '^{{iocs|regex}}$' } |\n  Select-Object Hash, Path"
     }
   ]
 }

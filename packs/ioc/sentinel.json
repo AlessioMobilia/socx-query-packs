@@ -3,14 +3,15 @@
   "id": "sentinel-ioc",
   "kind": "ioc",
   "name": "Microsoft Sentinel — IOC hunting",
-  "description": "KQL hunting queries over the tables a Sentinel workspace normally holds: firewall and proxy logs in CommonSecurityLog, Windows security events, Entra ID sign-ins, DNS and Office activity.",
+  "description": "KQL hunting queries over the tables a Sentinel workspace normally holds: firewall and proxy logs in CommonSecurityLog, Windows security events, Entra ID sign-ins, DNS and Office activity. The queries that start with _Im_ use the ASIM parsers built into every workspace, so they cover all connected sources at once.",
   "vendor": "Microsoft",
   "dialect": "kql",
-  "version": "2026-08-19",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
     "hostnames": [
-      "portal.azure.com"
+      "portal.azure.com",
+      "security.microsoft.com"
     ],
     "pathHint": "(sentinel|SecurityInsights)"
   },
@@ -56,7 +57,7 @@
     {
       "id": "broad",
       "label": "Broad search",
-      "order": 90
+      "order": 40
     }
   ],
   "templates": [
@@ -64,7 +65,7 @@
       "id": "cef-network",
       "name": "Perimeter traffic towards the indicators",
       "group": "network/perimeter",
-      "description": "Firewall, proxy and IDS logs normalised into CommonSecurityLog. Covers both directions for IP indicators.",
+      "description": "Firewall, proxy and IDS logs normalised into CommonSecurityLog. IP indicators are matched as destination: use the next query for both directions.",
       "byType": {
         "IP": {
           "field": "DestinationIP",
@@ -95,66 +96,92 @@
       "body": "CommonSecurityLog\n| where TimeGenerated > ago({{var:range}})\n| where SourceIP in~ ({{iocs}}) or DestinationIP in~ ({{iocs}})\n| summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),\n            Actions = make_set(DeviceAction, 10), Ports = make_set(DestinationPort, 20)\n          by SourceIP, DestinationIP, DeviceProduct\n| sort by Events desc"
     },
     {
-      "id": "dns-queries",
-      "name": "DNS resolutions of the domains",
-      "group": "network/dns",
-      "description": "Which internal clients resolved the indicators. Requires the DNS or Sysmon connector.",
+      "id": "asim-network-session",
+      "name": "Network sessions with the IP addresses, any source (ASIM)",
+      "group": "network/perimeter",
+      "description": "One query for firewalls, Defender for Endpoint, VPC flow logs and every other source with an ASIM network parser.",
+      "byType": {
+        "IP": {
+          "field": "DstIpAddr",
+          "op": "in"
+        }
+      },
+      "body": "_Im_NetworkSession(starttime = ago({{var:range}}), endtime = now(), ipaddr_has_any_prefix = dynamic([{{iocs}}]))\n| where SrcIpAddr in ({{iocs}}) or DstIpAddr in ({{iocs}})\n| summarize Sessions = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),\n            Actions = make_set(DvcAction, 10), Ports = make_set(DstPortNumber, 20)\n          by SrcIpAddr, DstIpAddr, EventVendor, EventProduct\n| sort by Sessions desc"
+    },
+    {
+      "id": "asim-web-session",
+      "name": "Web requests to the domains or URLs, any source (ASIM)",
+      "group": "network/perimeter",
+      "description": "Proxies, web gateways and web servers with an ASIM web session parser.",
       "byType": {
         "Domain": {
-          "field": "Name",
+          "field": "Url",
           "op": "has_any"
         },
         "URL": {
-          "field": "Name",
+          "field": "Url",
           "op": "has_any"
         }
       },
-      "body": "DnsEvents\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project TimeGenerated, Computer, ClientIP, Name, QueryType, ResultCode, IPAddresses\n| sort by TimeGenerated desc"
+      "body": "_Im_WebSession(starttime = ago({{var:range}}), endtime = now(), url_has_any = dynamic([{{iocs}}]))\n| summarize Requests = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),\n            Results = make_set(EventResultDetails, 10), Agents = make_set(HttpUserAgent, 5)\n          by SrcIpAddr, SrcUsername, Url, EventProduct\n| sort by Requests desc"
+    },
+    {
+      "id": "dns-queries",
+      "name": "DNS resolutions of the domains",
+      "group": "network/dns",
+      "description": "Which internal clients resolved the indicators, subdomains included. Reads every DNS source through the ASIM parser, DnsEvents among them.",
+      "byType": {
+        "Domain": {
+          "field": "DnsQuery",
+          "op": "has_any"
+        }
+      },
+      "body": "_Im_Dns(starttime = ago({{var:range}}), endtime = now(), domain_has_any = dynamic([{{iocs}}]))\n| summarize Lookups = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Answers = make_set(DnsResponseName, 10)\n          by SrcIpAddr, DnsQuery, EventProduct\n| sort by Lookups desc"
     },
     {
       "id": "signin-ip",
       "name": "Entra ID sign-ins from the IP addresses",
       "group": "identity",
-      "description": "Interactive sign-ins sourced from the indicators, with result code and conditional access outcome.",
+      "description": "Interactive and non-interactive sign-ins sourced from the indicators, with result code and conditional access outcome.",
       "byType": {
         "IP": {
           "field": "IPAddress",
           "op": "in~"
         }
       },
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project TimeGenerated, UserPrincipalName, AppDisplayName, IPAddress,\n          Location = strcat(tostring(LocationDetails.countryOrRegion), \" / \", tostring(LocationDetails.city)),\n          ResultType, ResultDescription, ConditionalAccessStatus, UserAgent\n| sort by TimeGenerated desc"
+      "body": "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project TimeGenerated, Type, UserPrincipalName, AppDisplayName, IPAddress, Location,\n          ResultType, ResultDescription, ConditionalAccessStatus, UserAgent\n| sort by TimeGenerated desc"
     },
     {
       "id": "signin-ip-summary",
       "name": "Sign-in outcome per user and IP",
       "group": "identity",
-      "description": "Collapses the sign-in noise into successes versus failures per account, which is how you spot a successful password spray.",
+      "description": "Collapses the sign-in noise into successes and failures per account. Accounts that got in come first; the others were only targeted.",
       "byType": {
         "IP": {
           "field": "IPAddress",
           "op": "in~"
         }
       },
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize Attempts = count(),\n            Successes = countif(ResultType == \"0\"),\n            Failures = countif(ResultType != \"0\"),\n            Apps = make_set(AppDisplayName, 10),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by UserPrincipalName, IPAddress\n| where Successes > 0\n| sort by Successes desc"
+      "body": "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize Attempts = count(),\n            Successes = countif(ResultType == \"0\"),\n            Failures = countif(ResultType != \"0\"),\n            Apps = make_set(AppDisplayName, 10),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by UserPrincipalName, IPAddress\n| sort by Successes desc, Failures desc"
     },
     {
       "id": "office-activity-ip",
       "name": "Office 365 activity from the IP addresses",
       "group": "identity",
-      "description": "Mailbox and SharePoint operations performed from the indicators — the follow-up query after a confirmed account compromise.",
+      "description": "Mailbox and SharePoint operations performed from the indicators — the follow-up query after a confirmed account compromise. The operator tolerates the port that Office appends to some addresses.",
       "byType": {
         "IP": {
           "field": "ClientIP",
-          "op": "in~"
+          "op": "has_any"
         }
       },
       "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project TimeGenerated, UserId, Operation, OfficeWorkload, ClientIP, ResultStatus, Parameters\n| sort by TimeGenerated desc"
     },
     {
       "id": "security-event-hash",
-      "name": "Windows events referencing the hashes",
+      "name": "Sysmon events referencing the hashes",
       "group": "endpoint",
-      "description": "Sysmon process creation carries the hash in the event data; this catches it without an EDR connector.",
+      "description": "Sysmon stores the hashes in the event data; this catches them without an EDR connector. Reads both the Event and the WindowsEvent table.",
       "byType": {
         "SHA256": {
           "field": "EventData",
@@ -169,32 +196,44 @@
           "op": "has_any"
         }
       },
-      "body": "SecurityEvent\n| where TimeGenerated > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project TimeGenerated, Computer, Account, EventID, Activity, Process, CommandLine\n| sort by TimeGenerated desc"
+      "body": "union isfuzzy=true\n  (Event\n   | where TimeGenerated > ago({{var:range}})\n   | where Source == \"Microsoft-Windows-Sysmon\"\n   | project TimeGenerated, Computer, EventID, Details = tostring(EventData)),\n  (WindowsEvent\n   | where TimeGenerated > ago({{var:range}})\n   | where Provider == \"Microsoft-Windows-Sysmon\"\n   | project TimeGenerated, Computer, EventID, Details = tostring(EventData))\n| where Details {{op}} ({{iocs}})\n| sort by TimeGenerated desc"
     },
     {
       "id": "threat-intel-match",
       "name": "Do the indicators already exist in threat intelligence?",
       "group": "broad",
-      "description": "Checks the workspace TI table before hunting, so you know whether an analytics rule should already have fired.",
+      "description": "Checks the workspace threat intelligence before hunting, so you know whether an analytics rule should already have fired. Uses ThreatIntelIndicators, which replaced the ThreatIntelligenceIndicator table in 2025.",
       "byType": {
         "IP": {
-          "field": "NetworkIP",
+          "field": "ObservableValue",
           "op": "in~"
         },
         "Domain": {
-          "field": "DomainName",
+          "field": "ObservableValue",
           "op": "in~"
         },
         "URL": {
-          "field": "Url",
+          "field": "ObservableValue",
           "op": "in~"
         },
         "SHA256": {
-          "field": "FileHashValue",
+          "field": "ObservableValue",
+          "op": "in~"
+        },
+        "SHA1": {
+          "field": "ObservableValue",
+          "op": "in~"
+        },
+        "MD5": {
+          "field": "ObservableValue",
+          "op": "in~"
+        },
+        "Email": {
+          "field": "ObservableValue",
           "op": "in~"
         }
       },
-      "body": "ThreatIntelligenceIndicator\n| where TimeGenerated > ago(30d)\n| where {{field}} {{op}} ({{iocs}})\n| where Active == true\n| project TimeGenerated, Description, ThreatType, ConfidenceScore, SourceSystem, ExpirationDateTime, {{field}}\n| sort by TimeGenerated desc"
+      "body": "ThreatIntelIndicators\n| where TimeGenerated > ago(30d)\n| where {{field}} {{op}} ({{iocs}})\n| summarize arg_max(TimeGenerated, *) by Id\n| where IsActive and not(IsDeleted) and not(Revoked)\n| project TimeGenerated, ObservableKey, ObservableValue, Confidence, SourceSystem, Tags, ValidFrom, ValidUntil,\n          Name = tostring(Data.name), Description = tostring(Data.description)\n| sort by Confidence desc"
     },
     {
       "id": "search-everywhere",
@@ -215,6 +254,14 @@
           "op": "has_any"
         },
         "SHA256": {
+          "field": "*",
+          "op": "has_any"
+        },
+        "SHA1": {
+          "field": "*",
+          "op": "has_any"
+        },
+        "MD5": {
           "field": "*",
           "op": "has_any"
         },

@@ -3,132 +3,350 @@
   "id": "splunk-standard",
   "kind": "standard",
   "name": "Splunk — hunting playbook",
-  "description": "Windows and network hunts built on Windows event codes and CIM fields. Set the index variable before running anything on a large deployment.",
+  "description": "Windows, network and Microsoft 365 hunts built on event codes and CIM fields. Set the index parameter before running anything on a large deployment. Windows searches filter on the source name, so they match events collected in both the XML and the classic format.",
   "vendor": "Splunk",
   "dialect": "spl",
-  "version": "2026-08-21",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
-    "hostnames": ["splunkcloud.com", "splunk.com"]
+    "hostnames": [
+      "splunkcloud.com",
+      "splunk.com"
+    ]
   },
   "variables": [
-    { "id": "index", "label": "Index", "default": "*" },
-    { "id": "range", "label": "Time range", "default": "24h", "options": ["1h", "24h", "7d", "30d"] },
-    { "id": "summariesonly", "label": "tstats: summaries only", "type": "checkbox", "default": "true" },
-    { "id": "allow-old-summaries", "label": "tstats: allow old summaries", "type": "checkbox", "default": "false" }
+    {
+      "id": "index",
+      "label": "Index",
+      "default": "*",
+      "description": "Narrow this down: index=* on a large deployment is slow and expensive."
+    },
+    {
+      "id": "range",
+      "label": "Time range",
+      "default": "24h",
+      "options": [
+        "1h",
+        "24h",
+        "7d",
+        "30d"
+      ]
+    },
+    {
+      "id": "summariesonly",
+      "label": "tstats: summaries only",
+      "type": "checkbox",
+      "default": "true",
+      "description": "Fast, but excludes data outside the accelerated summary range."
+    },
+    {
+      "id": "allow-old-summaries",
+      "label": "tstats: allow old summaries",
+      "type": "checkbox",
+      "default": "false",
+      "description": "Include summaries created before the current data model definition."
+    }
   ],
   "groups": [
-    { "id": "identity", "label": "Identity", "order": 10 },
-    { "id": "credentials", "label": "Credential access", "order": 20 },
-    { "id": "execution", "label": "Execution", "order": 30 },
-    { "id": "persistence", "label": "Persistence", "order": 40 },
-    { "id": "evasion", "label": "Defence evasion", "order": 50 },
-    { "id": "network", "label": "Network", "order": 60 }
+    {
+      "id": "identity",
+      "label": "Identity",
+      "order": 10
+    },
+    {
+      "id": "credentials",
+      "label": "Credential access",
+      "order": 20
+    },
+    {
+      "id": "execution",
+      "label": "Execution",
+      "order": 30
+    },
+    {
+      "id": "persistence",
+      "label": "Persistence",
+      "order": 40
+    },
+    {
+      "id": "evasion",
+      "label": "Defence evasion",
+      "order": 50
+    },
+    {
+      "id": "network",
+      "label": "Network",
+      "order": 60
+    },
+    {
+      "id": "email",
+      "label": "Email and collaboration",
+      "order": 70
+    },
+    {
+      "id": "impact",
+      "label": "Impact and recovery inhibition",
+      "order": 80
+    }
   ],
   "templates": [
     {
       "id": "failed-logons",
-      "name": "Failed logons per account and source",
+      "name": "Failed logons per source",
       "group": "identity",
-      "description": "Windows event 4625 grouped for triage.",
+      "description": "Windows event 4625 grouped by source address. Many accounts from one source is a spray; SubStatus 0xC0000064 means the user name does not exist.",
+      "mitre": [
+        "T1110"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Security\" EventCode=4625 earliest=-{{var:range}}\n| stats count AS failures, dc(TargetUserName) AS accounts, values(Status) AS statuses, values(SubStatus) AS substatuses,\n        min(_time) AS first_seen, max(_time) AS last_seen\n        BY IpAddress\n| where failures > 10\n| convert ctime(first_seen) ctime(last_seen)\n| sort - failures"
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode=4625 earliest=-{{var:range}}\n| stats count AS failures, dc(TargetUserName) AS accounts, values(SubStatus) AS substatuses,\n        values(LogonType) AS logon_types, min(_time) AS first_seen, max(_time) AS last_seen\n        BY IpAddress\n| where failures > 10\n| convert ctime(first_seen) ctime(last_seen)\n| sort - accounts, - failures"
     },
     {
       "id": "spray-then-success",
       "name": "Successful logon from a source that was failing",
       "group": "identity",
-      "description": "Correlates 4625 and 4624 on the same source address.",
+      "description": "At least twenty failures (4625) from one address, followed by a success (4624) from the same address.",
+      "mitre": [
+        "T1110.003",
+        "T1078"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Security\" (EventCode=4625 OR EventCode=4624) earliest=-{{var:range}}\n| stats count(eval(EventCode=4625)) AS failures, count(eval(EventCode=4624)) AS successes,\n        values(TargetUserName) AS accounts, min(_time) AS first_seen, max(_time) AS last_seen\n        BY IpAddress\n| where failures >= 20 AND successes > 0\n| convert ctime(first_seen) ctime(last_seen)\n| sort - failures"
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" (EventCode=4625 OR EventCode=4624) IpAddress!=\"-\" IpAddress!=\"127.0.0.1\" IpAddress!=\"::1\" earliest=-{{var:range}}\n| stats count(eval(EventCode=4625)) AS failures, count(eval(EventCode=4624)) AS successes,\n        min(eval(if(EventCode=4625, _time, null()))) AS first_failure,\n        max(eval(if(EventCode=4624, _time, null()))) AS last_success,\n        values(eval(if(EventCode=4624, TargetUserName, null()))) AS accounts_in\n        BY IpAddress\n| where failures >= 20 AND successes > 0 AND last_success > first_failure\n| convert ctime(first_failure) ctime(last_success)\n| sort - failures"
     },
     {
       "id": "account-created",
-      "name": "Accounts created or enabled",
+      "name": "Accounts created, enabled or added to a group",
       "group": "identity",
-      "description": "Events 4720 and 4722, the persistence step after privilege escalation.",
+      "description": "Events 4720 and 4722 for accounts, 4728, 4732 and 4756 for group membership: the persistence step after privilege escalation.",
+      "mitre": [
+        "T1136",
+        "T1098.007"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Security\" (EventCode=4720 OR EventCode=4722 OR EventCode=4728 OR EventCode=4732) earliest=-{{var:range}}\n| table _time, host, EventCode, SubjectUserName, TargetUserName, MemberName, GroupName\n| sort - _time"
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode IN (4720, 4722, 4728, 4732, 4756) earliest=-{{var:range}}\n| eval action=case(EventCode=4720, \"account created\", EventCode=4722, \"account enabled\", true(), \"added to group\")\n| table _time, host, action, SubjectUserName, TargetUserName, MemberName, MemberSid\n| sort - _time"
+    },
+    {
+      "id": "rdp-from-internet",
+      "name": "Remote desktop logons from public addresses",
+      "group": "identity",
+      "description": "A successful RemoteInteractive logon coming straight from the internet. Every host in this list is reachable from outside.",
+      "tags": [
+        "exposure"
+      ],
+      "mitre": [
+        "T1133",
+        "T1021.001"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode=4624 LogonType=10 earliest=-{{var:range}}\n| where NOT (cidrmatch(\"10.0.0.0/8\", IpAddress) OR cidrmatch(\"172.16.0.0/12\", IpAddress) OR cidrmatch(\"192.168.0.0/16\", IpAddress)\n         OR cidrmatch(\"127.0.0.0/8\", IpAddress) OR cidrmatch(\"100.64.0.0/10\", IpAddress)) AND match(IpAddress, \"^\\d+\\.\")\n| stats count AS logons, values(TargetUserName) AS accounts, min(_time) AS first_seen, max(_time) AS last_seen BY host, IpAddress\n| convert ctime(first_seen) ctime(last_seen)\n| sort - logons"
     },
     {
       "id": "kerberoasting",
       "name": "Kerberos service tickets using RC4",
       "group": "credentials",
-      "description": "Event 4769 for non-machine SPNs using RC4 (0x17), a high-value Kerberoasting lead that still needs service-account baselining.",
+      "description": "Event 4769 for user service accounts with RC4 (0x17). One account requesting many different services is the strongest Kerberoasting lead; old service accounts are the expected noise.",
+      "mitre": [
+        "T1558.003"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Security\" EventCode=4769 earliest=-{{var:range}}\n  ServiceName!=\"krbtgt\" ServiceName!=\"*$\" TicketEncryptionType=0x17\n| stats count AS tickets, values(IpAddress) AS source_ips, min(_time) AS first_seen, max(_time) AS last_seen\n        BY TargetUserName, ServiceName\n| convert ctime(first_seen) ctime(last_seen)\n| sort - tickets"
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode=4769 earliest=-{{var:range}}\n  ServiceName!=\"krbtgt\" ServiceName!=\"*$\" TicketEncryptionType=0x17\n| stats count AS tickets, dc(ServiceName) AS services, values(ServiceName) AS service_names, values(IpAddress) AS source_ips,\n        min(_time) AS first_seen, max(_time) AS last_seen\n        BY TargetUserName\n| convert ctime(first_seen) ctime(last_seen)\n| sort - services"
+    },
+    {
+      "id": "asrep-roasting",
+      "name": "Kerberos accounts without pre-authentication",
+      "group": "credentials",
+      "description": "Event 4768 with pre-authentication type 0. The hash of these accounts can be requested by anybody and cracked offline; the fix is to clear the account flag.",
+      "mitre": [
+        "T1558.004"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode=4768 PreAuthType=0 TargetUserName!=\"*$\" earliest=-{{var:range}}\n| stats count AS requests, values(IpAddress) AS source_ips, values(TicketEncryptionType) AS encryption, max(_time) AS last_seen\n        BY TargetUserName\n| convert ctime(last_seen)\n| sort - requests"
+    },
+    {
+      "id": "dcsync",
+      "name": "Directory replication requested by a user (DCSync)",
+      "group": "credentials",
+      "description": "Event 4662 with the replication rights GUIDs, from an account that is not a domain controller. Directory synchronisation accounts such as MSOL_ are the known exception.",
+      "mitre": [
+        "T1003.006"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" EventCode=4662 SubjectUserName!=\"*$\" earliest=-{{var:range}}\n  (\"1131f6aa-9c07-11d1-f79f-00c04fc2dcd2\" OR \"1131f6ad-9c07-11d1-f79f-00c04fc2dcd2\" OR \"89e95b76-444d-4c62-991a-0facbeda640c\")\n| stats count AS requests, min(_time) AS first_seen, max(_time) AS last_seen BY host, SubjectUserName, SubjectDomainName\n| convert ctime(first_seen) ctime(last_seen)\n| sort - requests"
+    },
+    {
+      "id": "lsass-access",
+      "name": "Processes opening LSASS (Sysmon)",
+      "group": "credentials",
+      "description": "Sysmon event 10 on lsass.exe with the access masks used by dumping tools. Baseline the security products once and exclude them by path.",
+      "mitre": [
+        "T1003.001"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} source=\"*WinEventLog:Microsoft-Windows-Sysmon/Operational\" EventCode=10 TargetImage=\"*\\\\lsass.exe\" earliest=-{{var:range}}\n  GrantedAccess IN (\"0x1010\", \"0x1038\", \"0x1410\", \"0x1438\", \"0x143a\", \"0x1fffff\")\n| stats count AS attempts, values(GrantedAccess) AS access, values(SourceUser) AS users, max(_time) AS last_seen BY host, SourceImage\n| convert ctime(last_seen)\n| sort attempts"
     },
     {
       "id": "powershell-encoded",
-      "name": "PowerShell script blocks with encoded payloads",
+      "name": "PowerShell script blocks that download or decode",
       "group": "execution",
-      "description": "Event 4104 script block logging. Requires script block logging to be enabled.",
+      "description": "Event 4104 already contains the decoded text, whatever the command line looked like. Requires script block logging to be enabled.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Microsoft-Windows-PowerShell/Operational\" EventCode=4104 earliest=-{{var:range}}\n| search ScriptBlockText IN (\"*FromBase64String*\", \"*-EncodedCommand*\", \"*DownloadString*\", \"*Invoke-Expression*\", \"*WebClient*\")\n| table _time, host, UserID, ScriptBlockId, ScriptBlockText\n| sort - _time"
+      "body": "index={{var:index}} source=\"*WinEventLog:Microsoft-Windows-PowerShell/Operational\" EventCode=4104 earliest=-{{var:range}}\n| search ScriptBlockText IN (\"*FromBase64String*\", \"*-EncodedCommand*\", \"*DownloadString*\", \"*DownloadFile*\", \"*Invoke-Expression*\", \"*Net.WebClient*\", \"*Invoke-WebRequest*\")\n| stats count AS blocks, min(_time) AS first_seen, values(Path) AS script_path, first(ScriptBlockText) AS script BY host, UserID, ScriptBlockId\n| convert ctime(first_seen)\n| sort - first_seen"
+    },
+    {
+      "id": "office-spawns-shell",
+      "name": "Office applications spawning a shell",
+      "group": "execution",
+      "description": "Event 4688 or Sysmon 1 with an Office parent. Very few legitimate reasons exist for Word or Excel to start a command interpreter.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} earliest=-{{var:range}} ((source=\"*WinEventLog:Security\" EventCode=4688) OR (source=\"*WinEventLog:Microsoft-Windows-Sysmon/Operational\" EventCode=1))\n| eval process_path=coalesce(NewProcessName, Image), parent_path=coalesce(ParentProcessName, ParentImage), account=coalesce(SubjectUserName, User)\n| search parent_path IN (\"*\\\\winword.exe\", \"*\\\\excel.exe\", \"*\\\\powerpnt.exe\", \"*\\\\outlook.exe\", \"*\\\\onenote.exe\", \"*\\\\mspub.exe\")\n         process_path IN (\"*\\\\powershell.exe\", \"*\\\\pwsh.exe\", \"*\\\\cmd.exe\", \"*\\\\wscript.exe\", \"*\\\\cscript.exe\", \"*\\\\mshta.exe\", \"*\\\\rundll32.exe\", \"*\\\\regsvr32.exe\")\n| table _time, host, account, parent_path, process_path, CommandLine\n| sort - _time"
     },
     {
       "id": "process-creation-lolbin",
       "name": "Living off the land binaries executed",
       "group": "execution",
-      "description": "Event 4688 or Sysmon 1, restricted to the usual suspects with a remote argument.",
+      "description": "Event 4688 or Sysmon 1, restricted to the usual signed binaries with a remote address. Event 4688 needs the \"include command line\" policy.",
+      "tags": [
+        "lolbin"
+      ],
+      "mitre": [
+        "T1105",
+        "T1218"
+      ],
+      "reference": "https://lolbas-project.github.io/",
       "requiresIocs": false,
-      "body": "index={{var:index}} earliest=-{{var:range}} ((sourcetype=\"XmlWinEventLog:Security\" EventCode=4688) OR (sourcetype=\"XmlWinEventLog:Microsoft-Windows-Sysmon/Operational\" EventCode=1))\n| eval process_path=coalesce(NewProcessName, Image), parent_path=coalesce(ParentProcessName, ParentImage), account=coalesce(SubjectUserName, User)\n| search process_path IN (\"*\\\\certutil.exe\", \"*\\\\bitsadmin.exe\", \"*\\\\mshta.exe\", \"*\\\\regsvr32.exe\", \"*\\\\rundll32.exe\", \"*\\\\msiexec.exe\")\n         CommandLine IN (\"*http://*\", \"*https://*\", \"*ftp://*\", \"*\\\\\\\\*\")\n| table _time, host, account, parent_path, process_path, CommandLine\n| sort - _time"
+      "body": "index={{var:index}} earliest=-{{var:range}} ((source=\"*WinEventLog:Security\" EventCode=4688) OR (source=\"*WinEventLog:Microsoft-Windows-Sysmon/Operational\" EventCode=1))\n| eval process_path=coalesce(NewProcessName, Image), parent_path=coalesce(ParentProcessName, ParentImage), account=coalesce(SubjectUserName, User)\n| search process_path IN (\"*\\\\certutil.exe\", \"*\\\\bitsadmin.exe\", \"*\\\\mshta.exe\", \"*\\\\regsvr32.exe\", \"*\\\\rundll32.exe\", \"*\\\\msiexec.exe\", \"*\\\\curl.exe\")\n         CommandLine IN (\"*http://*\", \"*https://*\", \"*ftp://*\")\n| table _time, host, account, parent_path, process_path, CommandLine\n| sort - _time"
     },
     {
       "id": "rare-processes-tstats",
       "name": "Rare process names and hashes (tstats)",
       "group": "execution",
       "description": "A prevalence hunt over the Endpoint.Processes data model. Summary-only mode keeps it cheap; disable it when completeness matters more than speed.",
+      "tags": [
+        "prevalence"
+      ],
+      "mitre": [
+        "T1204.002"
+      ],
       "requiresIocs": false,
-      "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count AS executions, dc(Processes.dest) AS hosts, values(Processes.parent_process_name) AS parents\n  FROM datamodel=Endpoint.Processes\n  WHERE earliest=-{{var:range}}\n  BY Processes.process_name, Processes.process_hash\n| rename Processes.* AS *\n| where executions < 10 AND hosts < 3\n| sort executions, hosts"
+      "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count AS executions, dc(Processes.dest) AS hosts, values(Processes.dest) AS host_names, values(Processes.parent_process_name) AS parents\n  FROM datamodel=Endpoint.Processes\n  WHERE earliest=-{{var:range}}\n  BY Processes.process_name, Processes.process_hash\n| rename Processes.* AS *\n| where executions < 10 AND hosts < 3\n| sort executions, hosts"
     },
     {
       "id": "new-service",
       "name": "Services installed",
       "group": "persistence",
-      "description": "Event 7045 from the System log, a persistence and lateral movement staple.",
+      "description": "Event 7045 from the System log. Random names, and paths in Temp or in an administrative share, are typical of remote execution tools.",
+      "mitre": [
+        "T1543.003",
+        "T1569.002"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:System\" EventCode=7045 earliest=-{{var:range}}\n| table _time, host, ServiceName, ImagePath, ServiceType, StartType, AccountName\n| sort - _time"
+      "body": "index={{var:index}} source=\"*WinEventLog:System\" EventCode=7045 earliest=-{{var:range}}\n| table _time, host, ServiceName, ImagePath, ServiceType, StartType, AccountName\n| sort - _time"
     },
     {
       "id": "scheduled-task",
       "name": "Scheduled tasks registered",
       "group": "persistence",
       "description": "Event 4698 plus the schtasks command line variant.",
+      "mitre": [
+        "T1053.005"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Security\" earliest=-{{var:range}} (EventCode=4698 OR (EventCode=4688 NewProcessName=\"*\\\\schtasks.exe\"))\n| table _time, host, SubjectUserName, TaskName, TaskContent, NewProcessName, CommandLine\n| sort - _time"
+      "body": "index={{var:index}} source=\"*WinEventLog:Security\" earliest=-{{var:range}} (EventCode=4698 OR (EventCode=4688 NewProcessName=\"*\\\\schtasks.exe\" CommandLine=\"*create*\"))\n| table _time, host, SubjectUserName, TaskName, TaskContent, CommandLine\n| sort - _time"
     },
     {
       "id": "log-cleared",
       "name": "Event logs cleared",
       "group": "evasion",
       "description": "Events 1102 and 104. Rare, loud, and almost always worth an incident.",
+      "mitre": [
+        "T1685.005"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} earliest=-{{var:range}} ((sourcetype=\"XmlWinEventLog:Security\" EventCode=1102) OR (sourcetype=\"XmlWinEventLog:System\" EventCode=104))\n| table _time, host, SubjectUserName, Channel, EventCode, Message\n| sort - _time"
+      "body": "index={{var:index}} earliest=-{{var:range}} ((source=\"*WinEventLog:Security\" EventCode=1102) OR (source=\"*WinEventLog:System\" EventCode=104))\n| table _time, host, source, EventCode, SubjectUserName, Channel\n| sort - _time"
     },
     {
       "id": "defender-disabled",
       "name": "Endpoint protection disabled or tampered with",
       "group": "evasion",
-      "description": "Defender configuration changes and exclusions added.",
+      "description": "Defender events 5001, 5010 and 5012 mean that a protection was switched off; 5007 is a configuration change, which includes new exclusions.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1685"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} sourcetype=\"XmlWinEventLog:Microsoft-Windows-Windows Defender/Operational\" (EventCode=5001 OR EventCode=5007 OR EventCode=5010 OR EventCode=5012) earliest=-{{var:range}}\n| table _time, host, EventCode, Message\n| sort - _time"
+      "body": "index={{var:index}} source=\"*WinEventLog:Microsoft-Windows-Windows Defender/Operational\" EventCode IN (5001, 5007, 5010, 5012) earliest=-{{var:range}}\n| rename \"Old Value\" AS old_value, \"New Value\" AS new_value\n| table _time, host, EventCode, old_value, new_value, Message\n| sort - _time"
     },
     {
       "id": "rare-user-agents",
       "name": "Rarest user agents on the proxy",
       "group": "network",
       "description": "Frequency analysis: malware rarely bothers to blend into the top of the list.",
+      "tags": [
+        "prevalence"
+      ],
+      "mitre": [
+        "T1071.001"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} earliest=-{{var:range}} http_user_agent=*\n| stats count AS requests, dc(src) AS clients, values(dest) AS destinations BY http_user_agent\n| where requests < 20\n| sort requests"
+      "body": "index={{var:index}} earliest=-{{var:range}} http_user_agent=*\n| stats count AS requests, dc(src) AS clients, values(src) AS sources, values(dest) AS destinations BY http_user_agent\n| where requests < 20\n| sort requests"
     },
     {
       "id": "long-connections",
       "name": "Long lived outbound sessions",
       "group": "network",
-      "description": "Beaconing and tunnels show up as unusually long or unusually regular sessions.",
+      "description": "Tunnels and interactive command and control show up as unusually long sessions. The duration field is in seconds in the CIM; some firewalls log milliseconds.",
+      "mitre": [
+        "T1572",
+        "T1071"
+      ],
       "requiresIocs": false,
-      "body": "index={{var:index}} earliest=-{{var:range}} duration=*\n| where duration > 3600\n| stats count AS sessions, sum(duration) AS total_seconds, values(dest_port) AS ports BY src_ip, dest_ip\n| sort - total_seconds\n| head 100"
+      "body": "index={{var:index}} earliest=-{{var:range}} duration=*\n| where duration > 3600\n| stats count AS sessions, sum(duration) AS total_seconds, sum(bytes_out) AS bytes_out, values(dest_port) AS ports BY src_ip, dest_ip\n| sort - total_seconds\n| head 100"
+    },
+    {
+      "id": "o365-inbox-rules",
+      "name": "Microsoft 365 inbox rules that forward or hide mail",
+      "group": "email",
+      "description": "Requires the Splunk Add-on for Microsoft Office 365. Forwarding outside the company, or deleting messages that contain \"invoice\", is a business email compromise until proven otherwise.",
+      "tags": [
+        "bec"
+      ],
+      "mitre": [
+        "T1114.003",
+        "T1564.008"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} sourcetype=\"o365:management:activity\" Operation IN (\"New-InboxRule\", \"Set-InboxRule\", \"UpdateInboxRules\", \"Set-Mailbox\") earliest=-{{var:range}}\n  (\"ForwardTo\" OR \"RedirectTo\" OR \"ForwardAsAttachmentTo\" OR \"ForwardingSmtpAddress\" OR \"DeleteMessage\" OR \"MoveToFolder\")\n| table _time, UserId, Operation, ClientIP, ObjectId, \"Parameters{}.Name\", \"Parameters{}.Value\"\n| sort - _time"
+    },
+    {
+      "id": "shadow-copy-deletion",
+      "name": "Shadow copies deleted or recovery disabled",
+      "group": "impact",
+      "description": "Late stage ransomware behaviour, from event 4688 or Sysmon 1. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
+      "requiresIocs": false,
+      "body": "index={{var:index}} earliest=-{{var:range}} ((source=\"*WinEventLog:Security\" EventCode=4688) OR (source=\"*WinEventLog:Microsoft-Windows-Sysmon/Operational\" EventCode=1))\n| search CommandLine IN (\"*vssadmin*delete*shadows*\", \"*vssadmin*resize*shadowstorage*\", \"*wmic*shadowcopy*delete*\", \"*bcdedit*recoveryenabled*no*\", \"*bcdedit*bootstatuspolicy*\", \"*wbadmin*delete*\", \"*Win32_ShadowCopy*\")\n| table _time, host, SubjectUserName, User, ParentProcessName, ParentImage, CommandLine\n| sort - _time"
     }
   ]
 }
