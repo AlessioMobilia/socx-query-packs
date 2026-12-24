@@ -295,6 +295,29 @@ Open **Options → Query packs**, then either:
 A repository link opens its README, and SOCx follows the relative links from
 there. Link every query file from the README or it will not be found.
 
+### Collecting files from several folders
+
+A README with links is enough for most collections. An `index.json` is an
+alternative that can also mix Markdown and JSON files. Write only the paths: each
+file says what it contains.
+
+```json
+{
+  "schema": "socx.packindex/v1",
+  "name": "Our queries",
+  "includes": [
+    "hunting/windows/logon.md",
+    "hunting/cloud/azure.md",
+    "packs/defender.json",
+    "red-team/index.json"
+  ]
+}
+```
+
+Paths start from the folder of the index and cannot contain `..`. `includes`
+works from SOCx 1.8. From SOCx 1.9.1 the same paths can also be listed in
+`packs`, next to the descriptions of the JSON packs.
+
 Files added before SOCx 1.9 show their tags and defaults after a refresh of the
 source. Import the file again for the queries copied to **My queries**.
 
