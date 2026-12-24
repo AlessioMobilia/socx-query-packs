@@ -21,7 +21,8 @@ node scripts/validate.mjs
 
 Queries are edited in the Markdown files under `queries/`; the first command
 generates the JSON packs, the index and the README table from them. Commit both.
-The format is described in [docs/AUTHORING.md](docs/AUTHORING.md).
+[docs/READABLE-QUERIES.md](docs/READABLE-QUERIES.md) explains how to write a
+clear query, and [docs/AUTHORING.md](docs/AUTHORING.md) describes the format.
 
 The validator must pass with zero errors. It checks dialect references, group
 paths, placeholder and filter names, indicator bindings, the `kind` versus

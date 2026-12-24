@@ -82,7 +82,8 @@ on the hostname.
 You do not need to write JSON. From SOCx 1.8, **Options → Query packs** has a
 form to add a query, and it imports Markdown collections: any document with a
 heading, a sentence and a labelled code block per query, including the hunting
-documents of this repository.
+documents of this repository. [Writing readable queries](docs/READABLE-QUERIES.md)
+shows how, with a complete example.
 
 ---
 
@@ -110,6 +111,7 @@ never committing customer data or internal hostnames.
 
 | Document | What it covers |
 |---|---|
+| [docs/READABLE-QUERIES.md](docs/READABLE-QUERIES.md) | **start here**: writing a query that a person and SOCx can both read |
 | [docs/SCHEMA.md](docs/SCHEMA.md) | every field of the index, pack and template, plus the trust model |
 | [docs/TEMPLATE-SYNTAX.md](docs/TEMPLATE-SYNTAX.md) | placeholders, filters, escaping, chunking, per type bindings |
 | [docs/DIALECTS.md](docs/DIALECTS.md) | what a dialect is, the six escape strategies, the 22 shipped languages |

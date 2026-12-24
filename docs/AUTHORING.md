@@ -1,5 +1,8 @@
 # Authoring a pack
 
+New to the format? Start with [writing readable queries](READABLE-QUERIES.md).
+This page is the reference for the documents of this catalogue.
+
 Queries are written in Markdown, under `queries/`. That is the file you read on
 GitHub and the file you edit. The JSON packs, `index.json` and the table in the
 README are generated from it:
@@ -110,8 +113,10 @@ deliberately empty, for a free text search.
 
 A hunting document is also a valid collection for SOCx 1.8 and later: paste its
 GitHub link in **Options → Query packs**. The README works too, because its
-table links every hunting document. Indicator queries need the JSON packs: the
-readable format has no place for the per type fields.
+table links every hunting document. SOCx then reads the headings, the
+descriptions and the queries, but not the `Parameters` table or the details, so
+the fields start without defaults. The JSON packs carry everything, and
+indicator queries need them.
 
 ## Groups and subgroups
 
