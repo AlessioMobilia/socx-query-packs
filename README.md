@@ -79,11 +79,12 @@ on the hostname.
 
 ### Your own queries
 
-You do not need to write JSON. From SOCx 1.8, **Options → Query packs** has a
-form to add a query, and it imports Markdown collections: any document with a
-heading, a sentence and a labelled code block per query, including the hunting
-documents of this repository. [Writing readable queries](docs/READABLE-QUERIES.md)
-shows how, with a complete example.
+You do not need to write JSON. **Options → Query packs** has a form to add a
+query, and it imports Markdown files, including the documents of this repository.
+Only a code block labelled with its language is required. From SOCx 1.9 the
+extension also reads tags, ATT&CK techniques, references, parameters and sections
+when they are there. [Writing readable queries](docs/READABLE-QUERIES.md) shows
+how, with complete examples.
 
 ---
 

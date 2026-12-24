@@ -301,6 +301,9 @@ export const parseDocument = (text, { file, kind }) => {
 
 // ------------------------------------------------------------------- output
 
+// Not published: it is parsed so that the example cannot fall behind the format.
+const EXAMPLE = "docs/examples/hunting.md"
+
 const REPOSITORY = "https://github.com/AlessioMobilia/socx-query-packs/blob/main"
 
 // Relative links are followed when somebody imports the README as a collection,
@@ -332,6 +335,7 @@ const indexDialect = (pack) => {
 const readText = (path) => readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n")
 
 const generate = () => {
+  parseDocument(readText(EXAMPLE), { file: EXAMPLE, kind: "standard" })
   const files = new Map()
   const packs = []
   for (const [folder, kind] of Object.entries(KINDS)) {

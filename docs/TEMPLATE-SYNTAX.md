@@ -131,7 +131,7 @@ has to sit — not after the whole chain.
 
 Rendered for two IPs with `range = 7d`:
 
-```kql
+```text
 DeviceNetworkEvents
 | where Timestamp > ago(7d)
 | where RemoteIP in~ ("203.0.113.10", "198.51.100.7")
