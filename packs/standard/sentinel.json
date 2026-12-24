@@ -6,11 +6,12 @@
   "description": "Identity and cloud focused hunts over a Sentinel workspace: Entra ID sign-ins, audit events, Office activity and Azure resource changes.",
   "vendor": "Microsoft",
   "dialect": "kql",
-  "version": "2026-08-19",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
     "hostnames": [
-      "portal.azure.com"
+      "portal.azure.com",
+      "security.microsoft.com"
     ],
     "pathHint": "(sentinel|SecurityInsights)"
   },
@@ -68,95 +69,216 @@
       "id": "failed-signins-by-ip",
       "name": "Failed sign-ins grouped by source IP",
       "group": "identity/bruteforce",
-      "description": "Starting point for any password attack triage.",
+      "description": "Starting point for any password attack triage. Many accounts from one address suggest a spray; one account with many failures is usually a stale password.",
+      "mitre": [
+        "T1110"
+      ],
       "requiresIocs": false,
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType != \"0\"\n| summarize Failures = count(), Accounts = dcount(UserPrincipalName),\n            Targets = make_set(UserPrincipalName, 25),\n            Reasons = make_set(ResultDescription, 5),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by IPAddress, Country = tostring(LocationDetails.countryOrRegion)\n| where Failures > 10\n| sort by Accounts desc, Failures desc"
+      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType !in (\"0\", \"50125\", \"50140\", \"70043\", \"70044\")\n| summarize Failures = count(), Accounts = dcount(UserPrincipalName),\n            Targets = make_set(UserPrincipalName, 25),\n            Reasons = make_set(ResultDescription, 5),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by IPAddress, Location\n| where Failures > 10\n| sort by Accounts desc, Failures desc"
     },
     {
       "id": "password-spray",
       "name": "Password spray — many accounts, few attempts each",
       "group": "identity/bruteforce",
-      "description": "Spraying looks different from brute force: a wide account fan-out with a low per-account count.",
+      "description": "Spraying looks different from brute force: a wide account fan-out with a low number of attempts per account. The result codes are wrong password, locked, expired and missing password.",
+      "mitre": [
+        "T1110.003"
+      ],
       "requiresIocs": false,
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType in (\"50126\", \"50053\", \"50055\", \"50056\")\n| summarize Attempts = count(), Accounts = dcount(UserPrincipalName) by IPAddress, bin(TimeGenerated, 1h)\n| where Accounts >= 10 and Attempts / Accounts <= 5\n| sort by Accounts desc"
+      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType in (\"50126\", \"50053\", \"50055\", \"50056\")\n| summarize Attempts = count(), Accounts = dcount(UserPrincipalName), Apps = make_set(AppDisplayName, 5)\n          by IPAddress, Location, bin(TimeGenerated, 1h)\n| extend AttemptsPerAccount = round(1.0 * Attempts / Accounts, 1)\n| where Accounts >= 10 and AttemptsPerAccount <= 5\n| sort by Accounts desc"
     },
     {
       "id": "spray-success",
       "name": "Successful sign-in from a spraying source",
       "group": "identity/bruteforce",
-      "description": "Joins the failures with the successes so you immediately see which account fell.",
+      "description": "Joins the failures with the successes that came later from the same address, so you immediately see which account fell. Company egress addresses are the expected false positive.",
+      "mitre": [
+        "T1110.003",
+        "T1078.004"
+      ],
       "requiresIocs": false,
-      "body": "let sprayers = SigninLogs\n    | where TimeGenerated > ago({{var:range}})\n    | where ResultType != \"0\"\n    | summarize Failures = count(), Accounts = dcount(UserPrincipalName) by IPAddress\n    | where Failures >= 20 and Accounts >= 5\n    | project IPAddress;\nSigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\"\n| where IPAddress in (sprayers)\n| project TimeGenerated, UserPrincipalName, IPAddress, AppDisplayName,\n          Country = tostring(LocationDetails.countryOrRegion), UserAgent, ConditionalAccessStatus\n| sort by TimeGenerated desc"
+      "body": "let Sprayers = SigninLogs\n    | where TimeGenerated > ago({{var:range}})\n    | where ResultType in (\"50126\", \"50053\", \"50055\", \"50056\")\n    | summarize Failures = count(), FailedAccounts = dcount(UserPrincipalName), FirstFailure = min(TimeGenerated) by IPAddress\n    | where Failures >= 20 and FailedAccounts >= 5;\nSigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\"\n| join kind=inner Sprayers on IPAddress\n| where TimeGenerated > FirstFailure\n| project TimeGenerated, UserPrincipalName, IPAddress, Location, AppDisplayName, Failures, FailedAccounts,\n          AuthenticationRequirement, ConditionalAccessStatus, UserAgent\n| sort by TimeGenerated desc"
+    },
+    {
+      "id": "mfa-fatigue",
+      "name": "Repeated MFA prompts denied or ignored",
+      "group": "identity/bruteforce",
+      "description": "The password is already known to somebody and the user is being worn down with push notifications. A success at the end of the series means the account is compromised.",
+      "mitre": [
+        "T1621"
+      ],
+      "requiresIocs": false,
+      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| summarize Rejected = countif(ResultType == \"500121\"),\n            LastRejected = maxif(TimeGenerated, ResultType == \"500121\"),\n            LastSuccess = maxif(TimeGenerated, ResultType == \"0\"),\n            IPs = make_set(IPAddress, 10), Locations = make_set(Location, 10)\n          by UserPrincipalName\n| where Rejected >= 5\n| extend SuccessAfterwards = LastSuccess > LastRejected\n| sort by SuccessAfterwards desc, Rejected desc"
     },
     {
       "id": "multi-country-signin",
       "name": "Accounts signing in from several countries",
       "group": "identity/anomaly",
-      "description": "Cheap impossible-travel proxy that needs no ML: same account, several countries in the window.",
+      "description": "A cheap impossible travel check: same account, several countries in the window. Mobile carriers and VPN exits are the usual explanation.",
+      "mitre": [
+        "T1078.004"
+      ],
       "requiresIocs": false,
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\"\n| extend Country = tostring(LocationDetails.countryOrRegion)\n| summarize Countries = dcount(Country), CountryList = make_set(Country, 10),\n            IPs = make_set(IPAddress, 10), Logons = count()\n          by UserPrincipalName\n| where Countries > 1\n| sort by Countries desc"
+      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\" and isnotempty(Location)\n| summarize Countries = dcount(Location), CountryList = make_set(Location, 10),\n            IPs = make_set(IPAddress, 10), Apps = make_set(AppDisplayName, 10), Logons = count()\n          by UserPrincipalName\n| where Countries > 1\n| sort by Countries desc"
+    },
+    {
+      "id": "device-code-signin",
+      "name": "Device code sign-ins",
+      "group": "identity/anomaly",
+      "description": "Device code phishing makes the victim authorise the attacker's session on a genuine Microsoft page. Outside of shared screens and command line tools almost nobody needs this flow.",
+      "tags": [
+        "phishing"
+      ],
+      "mitre": [
+        "T1528",
+        "T1566.002"
+      ],
+      "reference": "https://learn.microsoft.com/entra/identity/conditional-access/concept-authentication-flows",
+      "requiresIocs": false,
+      "body": "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs\n| where TimeGenerated > ago({{var:range}})\n| where AuthenticationProtocol =~ \"deviceCode\"\n| project TimeGenerated, UserPrincipalName, AppDisplayName, ResourceDisplayName, IPAddress, Location,\n          ResultType, ResultDescription, UserAgent\n| sort by TimeGenerated desc"
     },
     {
       "id": "legacy-auth",
       "name": "Successful sign-ins over legacy authentication",
       "group": "identity/anomaly",
-      "description": "Legacy protocols bypass conditional access and MFA; a success here is worth a look.",
+      "description": "Legacy protocols cannot perform MFA; a success here is worth a look and usually ends with the protocol being blocked.",
+      "tags": [
+        "hygiene"
+      ],
+      "mitre": [
+        "T1078.004"
+      ],
       "requiresIocs": false,
-      "body": "SigninLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\"\n| where ClientAppUsed in (\"Other clients\", \"IMAP4\", \"POP3\", \"SMTP\", \"Exchange ActiveSync\", \"Authenticated SMTP\")\n| summarize Logons = count(), IPs = make_set(IPAddress, 10), Apps = make_set(ClientAppUsed, 5)\n          by UserPrincipalName\n| sort by Logons desc"
+      "body": "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs\n| where TimeGenerated > ago({{var:range}})\n| where ResultType == \"0\"\n| where isnotempty(ClientAppUsed) and ClientAppUsed !in (\"Browser\", \"Mobile Apps and Desktop clients\")\n| summarize Logons = count(), IPs = make_set(IPAddress, 10), Protocols = make_set(ClientAppUsed, 5), LastSeen = max(TimeGenerated)\n          by UserPrincipalName\n| sort by Logons desc"
     },
     {
       "id": "privileged-role-assigned",
       "name": "Privileged roles assigned",
       "group": "identity/privilege",
-      "description": "Directory role changes, which is how an attacker makes access durable.",
+      "description": "Directory role changes, which is how an attacker makes access durable. Changes made outside Privileged Identity Management deserve priority.",
+      "mitre": [
+        "T1098.003"
+      ],
       "requiresIocs": false,
-      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName has_any (\"Add member to role\", \"Add eligible member to role\")\n| extend Actor = tostring(InitiatedBy.user.userPrincipalName),\n         Target = tostring(TargetResources[0].userPrincipalName),\n         Role = tostring(TargetResources[0].modifiedProperties[1].newValue)\n| project TimeGenerated, OperationName, Actor, Target, Role, Result\n| sort by TimeGenerated desc"
+      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName startswith \"Add member to role\" or OperationName startswith \"Add eligible member to role\"\n| mv-apply Property = TargetResources[0].modifiedProperties on (\n    summarize Role = take_anyif(tostring(Property.newValue), tostring(Property.displayName) == \"Role.DisplayName\")\n  )\n| extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)),\n         Target = coalesce(tostring(TargetResources[0].userPrincipalName), tostring(TargetResources[0].displayName))\n| project TimeGenerated, OperationName, Actor, Target, Role = trim('\"', Role), LoggedByService, Result\n| sort by TimeGenerated desc"
     },
     {
       "id": "oauth-consent",
       "name": "OAuth application consent granted",
       "group": "identity/privilege",
-      "description": "Illicit consent grants survive a password reset, so they are worth reviewing individually.",
+      "description": "Illicit consent grants survive a password reset, so they are worth reviewing one by one. Mail and file permissions given to an unknown application come first.",
+      "mitre": [
+        "T1528",
+        "T1098.003"
+      ],
       "requiresIocs": false,
-      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName has_any (\"Consent to application\", \"Add delegated permission grant\", \"Add app role assignment\")\n| extend Actor = tostring(InitiatedBy.user.userPrincipalName),\n         App = tostring(TargetResources[0].displayName),\n         Permissions = tostring(TargetResources[0].modifiedProperties)\n| project TimeGenerated, OperationName, Actor, App, Permissions, Result\n| sort by TimeGenerated desc"
+      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName has_any (\"Consent to application\", \"Add delegated permission grant\", \"Add app role assignment\")\n| extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)),\n         ActorIP = tostring(InitiatedBy.user.ipAddress),\n         App = tostring(TargetResources[0].displayName),\n         Permissions = tostring(TargetResources[0].modifiedProperties)\n| project TimeGenerated, OperationName, Actor, ActorIP, App, Permissions, Result\n| sort by TimeGenerated desc"
+    },
+    {
+      "id": "app-credential-added",
+      "name": "Credentials added to an application",
+      "group": "identity/privilege",
+      "description": "A new secret or certificate on an existing application gives an attacker its permissions without touching a user account.",
+      "mitre": [
+        "T1098.001"
+      ],
+      "requiresIocs": false,
+      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName has_any (\"Add service principal credentials\", \"Certificates and secrets management\")\n| extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)),\n         ActorIP = tostring(InitiatedBy.user.ipAddress),\n         App = tostring(TargetResources[0].displayName)\n| project TimeGenerated, OperationName, Actor, ActorIP, App, Result, Changes = TargetResources[0].modifiedProperties\n| sort by TimeGenerated desc"
+    },
+    {
+      "id": "mfa-method-changed",
+      "name": "Security information registered or changed",
+      "group": "identity/privilege",
+      "description": "After taking over an account, attackers register their own authenticator. Match each hit with a help desk request or with the first day of a new employee.",
+      "mitre": [
+        "T1098.005",
+        "T1556.006"
+      ],
+      "requiresIocs": false,
+      "body": "AuditLogs\n| where TimeGenerated > ago({{var:range}})\n| where OperationName has_any (\"User registered security info\", \"User deleted security info\", \"User changed default security info\", \"Admin registered security info\", \"Register device\")\n| extend Actor = tostring(InitiatedBy.user.userPrincipalName),\n         ActorIP = tostring(InitiatedBy.user.ipAddress),\n         Target = tostring(TargetResources[0].userPrincipalName)\n| project TimeGenerated, OperationName, Actor, Target, ActorIP, ResultReason, Result\n| sort by TimeGenerated desc"
     },
     {
       "id": "inbox-forwarding",
       "name": "Inbox forwarding or redirect rules created",
       "group": "email",
-      "description": "The single most reliable business email compromise signal.",
+      "description": "The most reliable business email compromise signal: mail forwarded outside, or hidden from its owner.",
+      "tags": [
+        "bec"
+      ],
+      "mitre": [
+        "T1114.003",
+        "T1564.008"
+      ],
       "requiresIocs": false,
-      "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where Operation in~ (\"New-InboxRule\", \"Set-InboxRule\", \"UpdateInboxRules\", \"Set-Mailbox\")\n| where tostring(Parameters) has_any (\"ForwardTo\", \"RedirectTo\", \"ForwardAsAttachmentTo\", \"ForwardingSmtpAddress\", \"DeleteMessage\")\n| project TimeGenerated, UserId, Operation, ClientIP, Parameters\n| sort by TimeGenerated desc"
+      "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where Operation in~ (\"New-InboxRule\", \"Set-InboxRule\", \"UpdateInboxRules\", \"Set-Mailbox\")\n| where Parameters has_any (\"ForwardTo\", \"RedirectTo\", \"ForwardAsAttachmentTo\", \"ForwardingSmtpAddress\", \"DeleteMessage\", \"MoveToFolder\")\n| project TimeGenerated, UserId, Operation, ClientIP, Parameters\n| sort by TimeGenerated desc"
     },
     {
       "id": "mailbox-permission-change",
       "name": "Mailbox delegation granted",
       "group": "email",
       "description": "Full access or send-as granted to another account, a quiet way to keep reading someone's mail.",
+      "tags": [
+        "bec"
+      ],
+      "mitre": [
+        "T1098.002"
+      ],
       "requiresIocs": false,
-      "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where Operation in~ (\"Add-MailboxPermission\", \"Add-RecipientPermission\", \"AddFolderPermissions\")\n| project TimeGenerated, UserId, Operation, ClientIP, OfficeObjectId, Parameters\n| sort by TimeGenerated desc"
+      "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where Operation in~ (\"Add-MailboxPermission\", \"Add-RecipientPermission\", \"Add-MailboxFolderPermission\", \"AddFolderPermissions\")\n| where UserId !startswith \"NT AUTHORITY\"\n| project TimeGenerated, UserId, Operation, ClientIP, OfficeObjectId, Parameters\n| sort by TimeGenerated desc"
+    },
+    {
+      "id": "mass-download",
+      "name": "Mass file downloads from SharePoint and OneDrive",
+      "group": "email",
+      "description": "Accounts that downloaded or synchronised an unusual number of files in one hour. Compare with the person's role before calling it exfiltration.",
+      "mitre": [
+        "T1530",
+        "T1213.002"
+      ],
+      "requiresIocs": false,
+      "body": "OfficeActivity\n| where TimeGenerated > ago({{var:range}})\n| where OfficeWorkload in~ (\"SharePoint\", \"OneDrive\")\n| where Operation in~ (\"FileDownloaded\", \"FileSyncDownloadedFull\")\n| summarize Files = dcount(OfficeObjectId), Sites = dcount(Site_Url), IPs = make_set(ClientIP, 10), Agents = make_set(UserAgent, 5)\n          by UserId, bin(TimeGenerated, 1h)\n| where Files > 200\n| sort by Files desc"
     },
     {
       "id": "azure-nsg-change",
       "name": "Network security group rules changed",
       "group": "cloud",
       "description": "Firewall openings in the cloud subscription, including who made them.",
+      "mitre": [
+        "T1686.001"
+      ],
       "requiresIocs": false,
-      "body": "AzureActivity\n| where TimeGenerated > ago({{var:range}})\n| where OperationNameValue has_any (\"NETWORKSECURITYGROUPS/SECURITYRULES/WRITE\", \"NETWORKSECURITYGROUPS/WRITE\", \"NETWORKSECURITYGROUPS/SECURITYRULES/DELETE\")\n| project TimeGenerated, Caller, CallerIpAddress, OperationNameValue, ResourceGroup, Resource, ActivityStatusValue\n| sort by TimeGenerated desc"
+      "body": "AzureActivity\n| where TimeGenerated > ago({{var:range}})\n| where OperationNameValue has \"NETWORKSECURITYGROUPS\"\n| where OperationNameValue endswith \"/WRITE\" or OperationNameValue endswith \"/DELETE\"\n| project TimeGenerated, Caller, CallerIpAddress, OperationNameValue, ResourceGroup, _ResourceId, ActivityStatusValue\n| sort by TimeGenerated desc"
+    },
+    {
+      "id": "azure-role-assignment",
+      "name": "Azure role assignments created",
+      "group": "cloud",
+      "description": "Owner or Contributor granted on a subscription. Entra ID role changes are in a different log: run both queries.",
+      "mitre": [
+        "T1098.003"
+      ],
+      "requiresIocs": false,
+      "body": "AzureActivity\n| where TimeGenerated > ago({{var:range}})\n| where OperationNameValue =~ \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\"\n| project TimeGenerated, Caller, CallerIpAddress, ActivityStatusValue, ResourceGroup, _ResourceId, Properties\n| sort by TimeGenerated desc"
     },
     {
       "id": "azure-key-access",
       "name": "Key Vault secrets read",
       "group": "cloud",
-      "description": "Secret retrieval by an unusual principal is a strong post-compromise signal.",
+      "description": "Secret retrieval by an unusual principal is a strong post-compromise signal. Reads both the resource specific table and the older AzureDiagnostics one.",
+      "mitre": [
+        "T1555.006"
+      ],
       "requiresIocs": false,
-      "body": "AzureDiagnostics\n| where TimeGenerated > ago({{var:range}})\n| where ResourceType == \"VAULTS\" and OperationName in (\"SecretGet\", \"KeyGet\", \"CertificateGet\")\n| summarize Reads = count(), Secrets = dcount(id_s), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by identity_claim_upn_s, CallerIPAddress, Resource\n| sort by Reads desc"
+      "body": "let UpnClaim = \"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn\";\nunion isfuzzy=true\n  (AZKVAuditLogs\n   | where TimeGenerated > ago({{var:range}})\n   | extend Caller = coalesce(tostring(Identity.claim[UpnClaim]), tostring(Identity.claim.appid)), SecretId = Id, Vault = _ResourceId, SourceIP = CallerIpAddress),\n  (AzureDiagnostics\n   | where TimeGenerated > ago({{var:range}})\n   | where ResourceType == \"VAULTS\"\n   | extend Caller = coalesce(column_ifexists(\"identity_claim_http_schemas_xmlsoap_org_ws_2005_05_identity_claims_upn_s\", \"\"), column_ifexists(\"identity_claim_appid_g\", \"\")),\n            SecretId = column_ifexists(\"id_s\", \"\"), Vault = _ResourceId, SourceIP = CallerIPAddress)\n| where OperationName in (\"SecretGet\", \"SecretList\", \"KeyGet\", \"CertificateGet\")\n| summarize Reads = count(), Secrets = dcount(SecretId), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n          by Caller, SourceIP, Vault\n| sort by Secrets desc"
     },
     {
       "id": "ingestion-gaps",
       "name": "Log sources that stopped reporting",
       "group": "hygiene",
-      "description": "A blind spot is not a hunt result, but it is the reason a hunt found nothing.",
+      "description": "A blind spot is not a hunt result, but it is the reason a hunt found nothing. Looks at the last 7 days whatever the time range parameter says.",
+      "tags": [
+        "hygiene"
+      ],
       "requiresIocs": false,
       "body": "union withsource = TableName *\n| where TimeGenerated > ago(7d)\n| summarize LastEvent = max(TimeGenerated), Events = count() by TableName\n| extend HoursSilent = datetime_diff(\"hour\", now(), LastEvent)\n| where HoursSilent > 6\n| sort by HoursSilent desc"
     }

@@ -3,10 +3,10 @@
   "id": "defender-xdr-ioc",
   "kind": "ioc",
   "name": "Microsoft Defender XDR — IOC hunting",
-  "description": "Advanced hunting queries that look for a list of indicators across Defender for Endpoint, Defender for Office 365 and Defender for Identity tables.",
+  "description": "Advanced hunting queries that look for a list of indicators across Defender for Endpoint, Office 365, Identity and Cloud Apps, and in the Entra ID sign-ins.",
   "vendor": "Microsoft",
   "dialect": "kql",
-  "version": "2026-08-19",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
     "hostnames": [
@@ -36,6 +36,10 @@
         {
           "id": "egress",
           "label": "Egress and C2"
+        },
+        {
+          "id": "dns",
+          "label": "DNS"
         }
       ]
     },
@@ -88,6 +92,11 @@
           "label": "Process"
         }
       ]
+    },
+    {
+      "id": "alerts",
+      "label": "Alerts",
+      "order": 60
     }
   ],
   "templates": [
@@ -131,7 +140,20 @@
           "op": "has_any"
         }
       },
-      "body": "DeviceNetworkEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp),\n            Processes = make_set(InitiatingProcessFileName, 10)\n          by DeviceName, {{field}}\n| sort by Hits desc"
+      "body": "DeviceNetworkEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp),\n            Processes = make_set(InitiatingProcessFileName, 10), Destinations = make_set({{field}}, 20),\n            Outcomes = make_set(ActionType, 10)\n          by DeviceName\n| sort by Hits desc"
+    },
+    {
+      "id": "dns-lookup",
+      "name": "DNS lookups of the domains",
+      "group": "network/dns",
+      "description": "Catches devices that resolved the domain even when the connection was blocked or went through a proxy. The name is read from the inspected DNS traffic and from the DNS client events.",
+      "byType": {
+        "Domain": {
+          "field": "AdditionalFields",
+          "op": "has_any"
+        }
+      },
+      "body": "union\n  (DeviceNetworkEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"DnsConnectionInspected\"),\n  (DeviceEvents\n   | where Timestamp > ago({{var:range}})\n   | where ActionType == \"DnsQueryResponse\")\n| where tostring({{field}}) {{op}} ({{iocs}})\n| extend Details = parse_json(tostring(AdditionalFields))\n| extend Query = coalesce(tostring(Details.query), tostring(Details.DnsQueryString))\n| summarize Lookups = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Processes = make_set(InitiatingProcessFileName, 10)\n          by DeviceName, Query\n| sort by Lookups desc"
     },
     {
       "id": "file-hash",
@@ -190,7 +212,20 @@
           "op": "in~"
         }
       },
-      "body": "EmailEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project Timestamp, NetworkMessageId, SenderFromAddress, SenderMailFromAddress, SenderIPv4,\n          RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, AuthenticationDetails\n| sort by Timestamp desc"
+      "body": "EmailEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project Timestamp, NetworkMessageId, SenderFromAddress, SenderMailFromAddress, SenderIPv4,\n          RecipientEmailAddress, Subject, DeliveryAction, LatestDeliveryLocation, ThreatTypes, AuthenticationDetails\n| sort by Timestamp desc"
+    },
+    {
+      "id": "email-sender-ip",
+      "name": "Messages relayed by the IP addresses",
+      "group": "email/delivery",
+      "description": "Mail that entered through one of the addresses, whatever the visible sender. A shared provider address brings unrelated mail with it.",
+      "byType": {
+        "IP": {
+          "field": "SenderIPv4",
+          "op": "in~"
+        }
+      },
+      "body": "EmailEvents\n| where Timestamp > ago({{var:range}})\n| where SenderIPv4 {{op}} ({{iocs}}) or SenderIPv6 {{op}} ({{iocs}})\n| project Timestamp, NetworkMessageId, SenderIPv4, SenderIPv6, SenderFromAddress, SenderMailFromAddress,\n          RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes\n| sort by Timestamp desc"
     },
     {
       "id": "email-urls",
@@ -266,6 +301,32 @@
       "body": "DeviceLogonEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project Timestamp, DeviceName, AccountDomain, AccountName, LogonType, ActionType, RemoteIP, RemoteDeviceName, IsLocalAdmin\n| sort by Timestamp desc"
     },
     {
+      "id": "entra-signin-ip",
+      "name": "Entra ID sign-ins from the IP addresses",
+      "group": "identity",
+      "description": "Interactive and non-interactive cloud sign-ins, one line per account. Error code 0 is a success. Requires Entra ID P2.",
+      "byType": {
+        "IP": {
+          "field": "IPAddress",
+          "op": "in~"
+        }
+      },
+      "body": "EntraIdSignInEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize Successes = countif(ErrorCode == 0), Failures = countif(ErrorCode != 0),\n            Apps = make_set(Application, 10), Agents = make_set(UserAgent, 5),\n            FirstSeen = min(Timestamp), LastSeen = max(Timestamp)\n          by AccountUpn, IPAddress, Country\n| sort by Successes desc, Failures desc"
+    },
+    {
+      "id": "cloud-app-ip",
+      "name": "Cloud application activity from the IP addresses",
+      "group": "identity",
+      "description": "What was done from the address in Microsoft 365 and in the connected cloud applications: the follow-up query after a confirmed account compromise.",
+      "byType": {
+        "IP": {
+          "field": "IPAddress",
+          "op": "in~"
+        }
+      },
+      "body": "CloudAppEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project Timestamp, AccountDisplayName, Application, ActionType, ObjectName, ObjectType, IPAddress, CountryCode, Isp, UserAgent, IsAdminOperation\n| sort by Timestamp desc"
+    },
+    {
       "id": "registry-value",
       "name": "Indicators written into the registry",
       "group": "endpoint/persistence",
@@ -306,6 +367,39 @@
         }
       },
       "body": "DeviceProcessEvents\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| project Timestamp, DeviceName, AccountName, FileName, ProcessCommandLine,\n          InitiatingProcessFileName, InitiatingProcessCommandLine\n| sort by Timestamp desc"
+    },
+    {
+      "id": "alert-evidence",
+      "name": "Existing alerts that mention the indicators",
+      "group": "alerts",
+      "description": "Run this one first: it tells you whether Defender has already raised an alert on the same indicator, and on which devices.",
+      "byType": {
+        "IP": {
+          "field": "RemoteIP",
+          "op": "in~"
+        },
+        "Domain": {
+          "field": "RemoteUrl",
+          "op": "has_any"
+        },
+        "URL": {
+          "field": "RemoteUrl",
+          "op": "has_any"
+        },
+        "SHA256": {
+          "field": "SHA256",
+          "op": "in~"
+        },
+        "SHA1": {
+          "field": "SHA1",
+          "op": "in~"
+        },
+        "Email": {
+          "field": "AccountUpn",
+          "op": "in~"
+        }
+      },
+      "body": "AlertEvidence\n| where Timestamp > ago({{var:range}})\n| where {{field}} {{op}} ({{iocs}})\n| summarize FirstSeen = min(Timestamp), Matches = make_set({{field}}, 20), Devices = make_set(DeviceName, 20), Accounts = make_set(AccountUpn, 20)\n          by AlertId, Title, Severity, ServiceSource, DetectionSource\n| sort by FirstSeen desc"
     }
   ]
 }

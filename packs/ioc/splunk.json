@@ -6,28 +6,88 @@
   "description": "SPL searches built on Common Information Model field names, so they work on any sourcetype that is CIM compliant. Adjust the index variable to your environment before running.",
   "vendor": "Splunk",
   "dialect": "spl",
-  "version": "2026-08-21",
+  "version": "2026-12-24",
   "license": "MIT",
   "match": {
-    "hostnames": ["splunkcloud.com", "splunk.com"],
+    "hostnames": [
+      "splunkcloud.com",
+      "splunk.com"
+    ],
     "note": "Add your on-premise search head as a custom target in SOCx settings."
   },
   "variables": [
-    { "id": "index", "label": "Index", "default": "*", "description": "Narrow this down: index=* on a large deployment is slow and expensive." },
-    { "id": "range", "label": "Time range", "default": "24h", "options": ["1h", "24h", "7d", "30d"] },
-    { "id": "summariesonly", "label": "tstats: summaries only", "type": "checkbox", "default": "true", "description": "Fast and safe, but excludes data outside the accelerated summary range." },
-    { "id": "allow-old-summaries", "label": "tstats: allow old summaries", "type": "checkbox", "default": "false", "description": "Include summaries created before the current data model definition." }
+    {
+      "id": "index",
+      "label": "Index",
+      "default": "*",
+      "description": "Narrow this down: index=* on a large deployment is slow and expensive."
+    },
+    {
+      "id": "range",
+      "label": "Time range",
+      "default": "24h",
+      "options": [
+        "1h",
+        "24h",
+        "7d",
+        "30d"
+      ]
+    },
+    {
+      "id": "summariesonly",
+      "label": "tstats: summaries only",
+      "type": "checkbox",
+      "default": "true",
+      "description": "Fast and safe, but excludes data outside the accelerated summary range."
+    },
+    {
+      "id": "allow-old-summaries",
+      "label": "tstats: allow old summaries",
+      "type": "checkbox",
+      "default": "false",
+      "description": "Include summaries created before the current data model definition."
+    }
   ],
   "groups": [
-    { "id": "network", "label": "Network", "order": 10,
+    {
+      "id": "network",
+      "label": "Network",
+      "order": 10,
       "children": [
-        { "id": "traffic", "label": "Traffic" },
-        { "id": "web", "label": "Web and proxy" },
-        { "id": "dns", "label": "DNS" }
-      ] },
-    { "id": "endpoint", "label": "Endpoint", "order": 20 },
-    { "id": "identity", "label": "Identity", "order": 30 },
-    { "id": "broad", "label": "Broad fallbacks", "order": 90 }
+        {
+          "id": "traffic",
+          "label": "Traffic"
+        },
+        {
+          "id": "web",
+          "label": "Web and proxy"
+        },
+        {
+          "id": "dns",
+          "label": "DNS"
+        }
+      ]
+    },
+    {
+      "id": "endpoint",
+      "label": "Endpoint",
+      "order": 20
+    },
+    {
+      "id": "identity",
+      "label": "Identity",
+      "order": 30
+    },
+    {
+      "id": "email",
+      "label": "Email",
+      "order": 40
+    },
+    {
+      "id": "broad",
+      "label": "Broad fallbacks",
+      "order": 50
+    }
   ],
   "templates": [
     {
@@ -36,42 +96,85 @@
       "group": "network/traffic",
       "description": "CIM Network Traffic fields. Matches the indicator as destination or source.",
       "byType": {
-        "IP": { "field": "dest_ip", "op": "IN" }
+        "IP": {
+          "field": "dest_ip",
+          "op": "IN"
+        }
       },
       "body": "index={{var:index}} earliest=-{{var:range}}\n  (dest_ip {{op}} ({{iocs}}) OR src_ip {{op}} ({{iocs}}))\n| stats count AS events, min(_time) AS first_seen, max(_time) AS last_seen,\n        values(dest_port) AS ports, values(action) AS actions\n        BY src_ip, dest_ip, sourcetype\n| convert ctime(first_seen) ctime(last_seen)\n| sort - events"
+    },
+    {
+      "id": "tstats-traffic",
+      "name": "Accelerated traffic lookup (tstats)",
+      "group": "network/traffic",
+      "description": "Runs across the indexes represented by the Network Traffic data model. Use the checkboxes to choose summary-only speed versus unsummarized coverage.",
+      "byType": {
+        "IP": {
+          "field": "All_Traffic.dest_ip",
+          "op": "IN"
+        }
+      },
+      "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count, min(_time) AS first_seen, max(_time) AS last_seen\n  FROM datamodel=Network_Traffic.All_Traffic\n  WHERE earliest=-{{var:range}} (All_Traffic.dest_ip {{op}} ({{iocs}}) OR All_Traffic.src_ip {{op}} ({{iocs}}))\n  BY All_Traffic.src_ip, All_Traffic.dest_ip, All_Traffic.dest_port\n| rename All_Traffic.* AS *\n| convert ctime(first_seen) ctime(last_seen)\n| sort - count"
     },
     {
       "id": "web-proxy",
       "name": "Proxy requests to the indicators",
       "group": "network/web",
-      "description": "CIM Web data model fields, covering both the host header and the full URL.",
+      "description": "Every event with a url or a dest_ip field that contains one of the indicators, so a domain also matches inside a full address and in its subdomains.",
       "byType": {
-        "Domain": { "field": "url", "op": "IN" },
-        "URL": { "field": "url", "op": "IN" },
-        "IP": { "field": "dest_ip", "op": "IN" }
+        "Domain": {
+          "field": "",
+          "op": ""
+        },
+        "URL": {
+          "field": "",
+          "op": ""
+        },
+        "IP": {
+          "field": "",
+          "op": ""
+        }
       },
-      "body": "index={{var:index}} earliest=-{{var:range}}\n| search {{field}} {{op}} ({{iocs}})\n| table _time, src, user, {{field}}, http_method, status, bytes_out, http_user_agent\n| sort - _time"
+      "body": "index={{var:index}} earliest=-{{var:range}} (url=* OR dest_ip=*) ({{iocs|or-terms}})\n| table _time, src, user, dest, dest_ip, url, http_method, status, action, bytes_out, http_user_agent\n| sort - _time"
     },
     {
       "id": "web-proxy-substring",
-      "name": "Proxy requests containing the domains",
+      "name": "Proxy requests to the domains, one line per client",
       "group": "network/web",
-      "description": "Substring variant for when the logged URL carries a path and the exact match above returns nothing.",
+      "description": "Keeps only the events where the domain is in the url field, not elsewhere in the log line, and groups them by client.",
       "byType": {
-        "Domain": { "field": "url", "op": "IN" },
-        "URL": { "field": "url", "op": "IN" }
+        "Domain": {
+          "field": "url",
+          "op": "="
+        }
       },
-      "body": "index={{var:index}} earliest=-{{var:range}}\n| regex url=\"{{iocs|regex}}\"\n| table _time, src, user, url, http_method, status, bytes_out, http_user_agent\n| sort - _time"
+      "body": "index={{var:index}} earliest=-{{var:range}} url=* ({{iocs|or-terms}})\n| regex url=\"(?i)(^|[/.@]){{iocs|regex}}\"\n| stats count AS requests, sum(bytes_out) AS bytes_out, values(url) AS urls, values(action) AS actions,\n        min(_time) AS first_seen, max(_time) AS last_seen\n        BY src, user\n| convert ctime(first_seen) ctime(last_seen)\n| sort - requests"
     },
     {
       "id": "dns-queries",
       "name": "DNS resolutions of the domains",
       "group": "network/dns",
-      "description": "CIM Network Resolution. Shows which client asked for the domain and what it got back.",
+      "description": "CIM Network Resolution. Shows which client asked for the domain, or for one of its subdomains, and what it got back.",
       "byType": {
-        "Domain": { "field": "query", "op": "IN" }
+        "Domain": {
+          "field": "query",
+          "op": "="
+        }
       },
-      "body": "index={{var:index}} earliest=-{{var:range}}\n| search {{field}} {{op}} ({{iocs}})\n| stats count AS lookups, values(answer) AS answers, min(_time) AS first_seen, max(_time) AS last_seen\n        BY src, {{field}}\n| convert ctime(first_seen) ctime(last_seen)\n| sort - lookups"
+      "body": "index={{var:index}} earliest=-{{var:range}} query=* ({{iocs|or-terms}})\n| stats count AS lookups, values(answer) AS answers, min(_time) AS first_seen, max(_time) AS last_seen\n        BY src, query\n| convert ctime(first_seen) ctime(last_seen)\n| sort - lookups"
+    },
+    {
+      "id": "tstats-dns",
+      "name": "Accelerated DNS lookup (tstats)",
+      "group": "network/dns",
+      "description": "Exact names only, but fast enough for a long time range. Requires the Network Resolution data model to be accelerated.",
+      "byType": {
+        "Domain": {
+          "field": "DNS.query",
+          "op": "IN"
+        }
+      },
+      "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count, min(_time) AS first_seen, max(_time) AS last_seen\n  FROM datamodel=Network_Resolution.DNS\n  WHERE earliest=-{{var:range}} {{field}} {{op}} ({{iocs}})\n  BY DNS.src, DNS.query, DNS.answer\n| rename DNS.* AS *\n| convert ctime(first_seen) ctime(last_seen)\n| sort - count"
     },
     {
       "id": "file-hash",
@@ -91,31 +194,20 @@
       "group": "endpoint",
       "description": "Keyword search restricted to events that expose the CIM process field. This avoids a regex scan while still catching downloaders and exfiltration one-liners.",
       "byType": {
-        "IP": { "field": "process", "op": "IN" },
-        "Domain": { "field": "process", "op": "IN" },
-        "URL": { "field": "process", "op": "IN" }
+        "IP": {
+          "field": "process",
+          "op": "IN"
+        },
+        "Domain": {
+          "field": "process",
+          "op": "IN"
+        },
+        "URL": {
+          "field": "process",
+          "op": "IN"
+        }
       },
       "body": "index={{var:index}} earliest=-{{var:range}} process=* ({{iocs|or-terms}})\n| table _time, host, user, parent_process_name, process_name, process, sourcetype\n| sort - _time"
-    },
-    {
-      "id": "authentication-src",
-      "name": "Authentications from the IP addresses",
-      "group": "identity",
-      "description": "CIM Authentication. Splits successes from failures per account, so a successful spray stands out.",
-      "byType": {
-        "IP": { "field": "src", "op": "IN" }
-      },
-      "body": "index={{var:index}} earliest=-{{var:range}}\n| search {{field}} {{op}} ({{iocs}})\n| stats count AS attempts,\n        count(eval(action=\"success\")) AS successes,\n        count(eval(action=\"failure\")) AS failures,\n        values(app) AS apps\n        BY user, src\n| where successes > 0\n| sort - successes"
-    },
-    {
-      "id": "tstats-traffic",
-      "name": "Accelerated traffic lookup (tstats)",
-      "group": "network/traffic",
-      "description": "Runs across the indexes represented by the Network Traffic data model. Use the checkboxes to choose summary-only speed versus unsummarized coverage.",
-      "byType": {
-        "IP": { "field": "All_Traffic.dest_ip", "op": "IN" }
-      },
-      "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count, min(_time) AS first_seen, max(_time) AS last_seen\n  FROM datamodel=Network_Traffic.All_Traffic\n  WHERE earliest=-{{var:range}} (All_Traffic.dest_ip {{op}} ({{iocs}}) OR All_Traffic.src_ip {{op}} ({{iocs}}))\n  BY All_Traffic.src_ip, All_Traffic.dest_ip, All_Traffic.dest_port\n| rename All_Traffic.* AS *\n| convert ctime(first_seen) ctime(last_seen)\n| sort - count"
     },
     {
       "id": "tstats-process-hash",
@@ -123,11 +215,46 @@
       "group": "endpoint",
       "description": "Fast, CIM-normalised lookup in Endpoint.Processes. Use the generic endpoint hash query when the data is not mapped or the hash field is not populated.",
       "byType": {
-        "SHA256": { "field": "Processes.process_hash", "op": "IN" },
-        "SHA1": { "field": "Processes.process_hash", "op": "IN" },
-        "MD5": { "field": "Processes.process_hash", "op": "IN" }
+        "SHA256": {
+          "field": "Processes.process_hash",
+          "op": "IN"
+        },
+        "SHA1": {
+          "field": "Processes.process_hash",
+          "op": "IN"
+        },
+        "MD5": {
+          "field": "Processes.process_hash",
+          "op": "IN"
+        }
       },
       "body": "| tstats summariesonly={{var:summariesonly}} allow_old_summaries={{var:allow-old-summaries}} count, min(_time) AS first_seen, max(_time) AS last_seen\n  FROM datamodel=Endpoint.Processes\n  WHERE earliest=-{{var:range}} {{field}} {{op}} ({{iocs}})\n  BY Processes.dest, Processes.user, Processes.process_name, Processes.process, Processes.process_hash\n| rename Processes.* AS *\n| convert ctime(first_seen) ctime(last_seen)\n| sort - count"
+    },
+    {
+      "id": "authentication-src",
+      "name": "Authentications from the IP addresses",
+      "group": "identity",
+      "description": "CIM Authentication. Successes and failures per account: the accounts that got in come first, the others were only targeted.",
+      "byType": {
+        "IP": {
+          "field": "src",
+          "op": "IN"
+        }
+      },
+      "body": "index={{var:index}} earliest=-{{var:range}} {{field}} {{op}} ({{iocs}}) action IN (\"success\", \"failure\")\n| stats count(eval(action=\"success\")) AS successes,\n        count(eval(action=\"failure\")) AS failures,\n        values(app) AS apps, min(_time) AS first_seen, max(_time) AS last_seen\n        BY user, src\n| convert ctime(first_seen) ctime(last_seen)\n| sort - successes, - failures"
+    },
+    {
+      "id": "email-sender",
+      "name": "Messages from the senders",
+      "group": "email",
+      "description": "CIM Email fields, for any mail gateway mapped to the Email data model.",
+      "byType": {
+        "Email": {
+          "field": "src_user",
+          "op": "IN"
+        }
+      },
+      "body": "index={{var:index}} earliest=-{{var:range}} {{field}} {{op}} ({{iocs}})\n| stats count AS messages, dc(recipient) AS recipients, values(recipient) AS recipient_list, values(subject) AS subjects,\n        values(action) AS actions, min(_time) AS first_seen, max(_time) AS last_seen\n        BY src_user\n| convert ctime(first_seen) ctime(last_seen)\n| sort - messages"
     },
     {
       "id": "broad-ioc-term-sweep",

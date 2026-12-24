@@ -15,6 +15,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check that the generated files match the Markdown sources
+        run: node scripts/build.mjs --check
+
       - name: Validate packs, dialects and index
         run: node scripts/validate.mjs
 

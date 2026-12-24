@@ -8,11 +8,14 @@ names, indicator bindings and index consistency.
 ## Repository layout
 
 ```
-index.json                 catalogue fetched first by the extension
+queries/ioc/*.md           indicator queries, the source to edit
+queries/hunting/*.md       hunting queries, the source to edit
+index.json                 catalogue fetched first by the extension (generated)
 dialects/dialects.json     every query language definition
-packs/ioc/*.json           indicator parameterised packs
-packs/standard/*.json      indicator free hunting packs
+packs/ioc/*.json           indicator parameterised packs (generated)
+packs/standard/*.json      indicator free hunting packs (generated)
 schema/*.json              JSON Schema
+scripts/build.mjs          generates packs, index and README table
 scripts/validate.mjs       validator, run by CI
 ```
 
@@ -102,7 +105,7 @@ without either declaration render a text input.
 | `dialect` | — | overrides the pack dialect for this template |
 | `requiresIocs` | — | defaults to `true`; `false` in standard packs |
 | `byType` | when indicators are needed | per type `table`, `field`, `op`, `suffix` |
-| `excludePrivate` | — | drop RFC1918 before rendering |
+| `excludePrivate` | — | drop private and reserved IP addresses before rendering |
 | `body` | yes | the query text with placeholders |
 | `open` | — | URL template to open the query in the console |
 | `maxItems` | — | overrides the dialect chunk size |

@@ -13,40 +13,42 @@ Two things live here:
   PowerShell, Office spawning a shell, password spraying, inbox forwarding
   rules, cleared event logs.
 
-Everything is data. There is no executable content in a pack, by design.
+The queries are written in Markdown, under [queries/](queries), so you can read
+them here without any tool. The JSON packs that the extension downloads are
+generated from those files. There is no executable content in a pack, by design.
 
 ---
 
 ## What is in the box
 
-| | Count |
-|---|---|
-| Query languages (dialects) | **22** |
-| Packs | **14** |
-| Templates | **139** |
+The table opens the readable version of every pack: each query with its
+description, its ATT&CK techniques and the full text.
 
-### Platforms
+<!-- catalogue:start -->
+| Platform | Hunting queries | Indicator queries |
+|---|---|---|
+| Google SecOps (Chronicle) | — | [8 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/chronicle.md) |
+| Palo Alto Cortex XDR / XSIAM | — | [6 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/cortex-xdr.md) |
+| CrowdStrike Falcon LogScale / NG-SIEM | — | [6 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/crowdstrike-logscale.md) |
+| Microsoft Defender XDR | [26 queries](queries/hunting/defender-xdr.md) | [17 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/defender-xdr.md) |
+| Elastic Security | — | [7 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/elastic.md) |
+| FortiSIEM | — | [5 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/fortisiem.md) ⚠️ |
+| Other platforms | — | [19 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/misc-platforms.md) ⚠️ |
+| Microsoft Sentinel | [18 queries](queries/hunting/sentinel.md) | [11 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/sentinel.md) |
+| Splunk | [20 queries](queries/hunting/splunk.md) | [12 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/splunk.md) |
+| Trend Vision One | — | [7 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/trend-vision-one.md) ⚠️ |
+| Chronicle, CrowdStrike, Cortex, Elastic | [24 queries](queries/hunting/multi-platform.md) ⚠️ | — |
+<!-- catalogue:end -->
 
-| Platform | IOC pack | Standard pack | Dialect |
-|---|---|---|---|
-| Microsoft Defender XDR | ✅ 12 | ✅ 17 | `kql` |
-| Microsoft Sentinel | ✅ 9 | ✅ 12 | `kql` |
-| Splunk | ✅ 10 | ✅ 13 | `spl` |
-| Google SecOps (Chronicle) | ✅ 8 | ✅ 3 | `udm` |
-| CrowdStrike Falcon LogScale / NG-SIEM | ✅ 6 | ✅ 3 | `logscale` |
-| Palo Alto Cortex XDR / XSIAM | ✅ 6 | ✅ 2 | `xql` |
-| Elastic Security | ✅ 6 | ✅ 3 | `esql`, `lucene` |
-| IBM QRadar | ✅ 2 | — | `aql` |
-| FortiSIEM | ✅ 5 ⚠️ | — | `fortisiem` |
-| Trend Vision One | ✅ 7 ⚠️ | — | `trend-v1` |
-| SentinelOne | ✅ 3 | — | `s1ql` |
-| Rapid7 InsightIDR, Sumo Logic, Devo, Securonix, ArcSight, NetWitness, Graylog | ✅ | — | various |
-| osquery / Sophos Live Discover, grep, ripgrep, PowerShell | ✅ | — | `sql`, `regex`, `powershell` |
+The last hunting document also covers IBM QRadar and SentinelOne. "Other
+platforms" covers SentinelOne, QRadar, Rapid7 InsightIDR, Sumo Logic, Devo,
+Securonix, ArcSight, NetWitness, Graylog, osquery, grep, ripgrep and PowerShell.
 
-⚠️ = shipped as `verified: false`. FortiSIEM and Trend Vision One attribute
-names vary by release and by parser, so those templates are a starting point to
-validate against your own tenant, not a guarantee. Everything else uses
-documented, stable field names.
+⚠️ = shipped as `verified: false`. Attribute names vary by release and by
+parser, or could not be checked on public documentation, so those queries are a
+starting point to validate against your own tenant. The others use field names
+documented by the vendor. That is not the same as tested on your data: check
+what a query returns before you rely on an empty result.
 
 ---
 
@@ -57,11 +59,11 @@ documented, stable field names.
 The catalogue is preconfigured in SOCx. Nothing to do: open the query palette
 and start typing.
 
-To pin a specific release instead of tracking `main`, replace the source URL in
-**Options → Query packs** with a tag:
+To pin a specific version instead of tracking `main`, use a commit hash in the
+source URL in **Options → Query packs**:
 
 ```
-https://raw.githubusercontent.com/AlessioMobilia/socx-query-packs/v1.0.0/index.json
+https://raw.githubusercontent.com/AlessioMobilia/socx-query-packs/<commit>/index.json
 ```
 
 ### Your own packs
@@ -74,12 +76,12 @@ from the browser address bar works.
 Internal GitLab is supported: the rewrite is based on the `/-/blob/` path, not
 on the hostname.
 
-### Writing a pack without writing JSON
+### Your own queries
 
-SOCx ships a rule builder: compose a template with a form, preview the rendered
-query against sample indicators, save it to your personal library, then
-**Export pack** to get a file that is valid against this repository's schema.
-Send it as a pull request, or host it for your own team.
+You do not need to write JSON. From SOCx 1.8, **Options → Query packs** has a
+form to add a query, and it imports Markdown collections: any document with a
+heading, a sentence and a labelled code block per query, including the hunting
+documents of this repository.
 
 ---
 
@@ -89,13 +91,14 @@ Pull requests welcome, especially for the platforms marked ⚠️ and for langua
 that are not covered yet.
 
 ```bash
+node scripts/build.mjs      # Markdown → JSON packs, index and the table above
 node scripts/validate.mjs
 ```
 
 The validator checks what a JSON Schema cannot: that referenced dialects exist,
 that group paths resolve, that placeholders and filters are known, that every
 indicator template actually binds its types, and that `index.json` matches the
-files on disk. CI runs it on every pull request.
+files on disk. CI runs both on every pull request.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first — in particular the rule about
 never committing customer data or internal hostnames.
@@ -109,7 +112,7 @@ never committing customer data or internal hostnames.
 | [docs/SCHEMA.md](docs/SCHEMA.md) | every field of the index, pack and template, plus the trust model |
 | [docs/TEMPLATE-SYNTAX.md](docs/TEMPLATE-SYNTAX.md) | placeholders, filters, escaping, chunking, per type bindings |
 | [docs/DIALECTS.md](docs/DIALECTS.md) | what a dialect is, the six escape strategies, the 22 shipped languages |
-| [docs/AUTHORING.md](docs/AUTHORING.md) | groups and subgroups, writing good queries, the builder, the checklist |
+| [docs/AUTHORING.md](docs/AUTHORING.md) | the Markdown format, groups, writing good queries, the checklist |
 
 ---
 

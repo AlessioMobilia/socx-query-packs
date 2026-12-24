@@ -3,110 +3,418 @@
   "id": "multi-platform-standard",
   "kind": "standard",
   "name": "Chronicle, CrowdStrike, Cortex, Elastic — hunting playbook",
-  "description": "The same handful of high value hunts expressed on the remaining platforms. Each template declares its own dialect, so one pack serves several consoles.",
+  "description": "The high value hunts expressed on the remaining platforms, QRadar and SentinelOne included. Each query declares its own language, so one pack serves several consoles. Except for Elastic, set the time window in the console.",
   "vendor": "Community",
   "dialect": "udm",
-  "version": "2026-08-19",
+  "version": "2026-12-24",
   "license": "MIT",
+  "verified": false,
   "variables": [
-    { "id": "range", "label": "Time range", "default": "24h", "options": ["1h", "24h", "7d"] }
+    {
+      "id": "range",
+      "label": "Time range (Elastic only)",
+      "default": "24 hours",
+      "options": [
+        "1 hour",
+        "24 hours",
+        "7 days",
+        "30 days"
+      ],
+      "description": "The other consoles take the time window from their own picker."
+    }
   ],
   "groups": [
-    { "id": "chronicle", "label": "Google SecOps", "order": 10 },
-    { "id": "crowdstrike", "label": "CrowdStrike", "order": 20 },
-    { "id": "cortex", "label": "Cortex XDR", "order": 30 },
-    { "id": "elastic", "label": "Elastic", "order": 40 }
+    {
+      "id": "chronicle",
+      "label": "Google SecOps",
+      "order": 10
+    },
+    {
+      "id": "crowdstrike",
+      "label": "CrowdStrike",
+      "order": 20
+    },
+    {
+      "id": "cortex",
+      "label": "Cortex XDR",
+      "order": 30
+    },
+    {
+      "id": "elastic",
+      "label": "Elastic",
+      "order": 40
+    },
+    {
+      "id": "qradar",
+      "label": "IBM QRadar",
+      "order": 50
+    },
+    {
+      "id": "sentinelone",
+      "label": "SentinelOne",
+      "order": 60
+    }
   ],
   "templates": [
     {
       "id": "chronicle-failed-logins",
-      "name": "Failed logins grouped by source",
+      "name": "Chronicle — Failed logins",
       "group": "chronicle",
-      "dialect": "udm",
-      "description": "Set the window in the console time picker before running.",
+      "description": "Every blocked or failed authentication from any parsed source. Group the results by principal IP to separate a spray from a forgotten password.",
+      "mitre": [
+        "T1110"
+      ],
       "requiresIocs": false,
-      "body": "metadata.event_type = \"USER_LOGIN\" AND security_result.action = \"BLOCK\""
+      "body": "metadata.event_type = \"USER_LOGIN\" AND (security_result.action = \"BLOCK\" OR security_result.action = \"FAIL\")"
     },
     {
       "id": "chronicle-encoded-powershell",
-      "name": "PowerShell with an encoded command",
+      "name": "Chronicle — PowerShell with an encoded command",
       "group": "chronicle",
-      "dialect": "udm",
+      "description": "Process launches of PowerShell with an encoded or Base64 decoded payload. Management agents use it too, so check the parent process first.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\ntarget.process.file.full_path = /powershell(\\.exe)?$/ nocase AND\nre.regex(target.process.command_line, `(?i)(-enc|-EncodedCommand|FromBase64String)`)"
+      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\ntarget.process.file.full_path = /(powershell|pwsh)(\\.exe)?$/ nocase AND\ntarget.process.command_line = /\\s[-\\/]e(c|n[codeman]*)?\\s+[a-z0-9+\\/=]{20,}|FromBase64String/ nocase"
     },
     {
       "id": "chronicle-lolbin-download",
-      "name": "Living off the land download",
+      "name": "Chronicle — Living off the land download",
       "group": "chronicle",
-      "dialect": "udm",
+      "description": "Signed Windows binaries given a remote address, the quietest way to fetch the next stage.",
+      "tags": [
+        "lolbin"
+      ],
+      "mitre": [
+        "T1105",
+        "T1218"
+      ],
       "requiresIocs": false,
-      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\nre.regex(target.process.file.full_path, `(?i)(certutil|bitsadmin|mshta|regsvr32|curl)\\.exe$`) AND\nre.regex(target.process.command_line, `(?i)(https?://|ftp://)`)"
+      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\ntarget.process.file.full_path = /(certutil|bitsadmin|mshta|regsvr32|rundll32|curl)\\.exe$/ nocase AND\ntarget.process.command_line = /(https?|ftp):\\/\\// nocase"
+    },
+    {
+      "id": "chronicle-office-child",
+      "name": "Chronicle — Office applications spawning a shell",
+      "group": "chronicle",
+      "description": "The classic malicious document chain, from any endpoint source mapped to UDM.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
+      "requiresIocs": false,
+      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\nprincipal.process.file.full_path = /(winword|excel|powerpnt|outlook|onenote)\\.exe$/ nocase AND\ntarget.process.file.full_path = /(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32)\\.exe$/ nocase"
+    },
+    {
+      "id": "chronicle-shadow-copies",
+      "name": "Chronicle — Shadow copies deleted or recovery disabled",
+      "group": "chronicle",
+      "description": "Late stage ransomware behaviour. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
+      "requiresIocs": false,
+      "body": "metadata.event_type = \"PROCESS_LAUNCH\" AND\ntarget.process.command_line = /vssadmin.*delete|wmic.*shadowcopy|bcdedit.*(recoveryenabled|bootstatuspolicy)|wbadmin.*delete/ nocase"
     },
     {
       "id": "crowdstrike-encoded-powershell",
-      "name": "PowerShell with an encoded command",
+      "name": "CrowdStrike — PowerShell with an encoded command",
       "group": "crowdstrike",
       "dialect": "logscale",
+      "description": "Grouped by parent process and command so that a scheduled script shows up as one line and the interactive one stands out.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "#event_simpleName = ProcessRollup2\n| FileName = /powershell(\\.exe)?$/i\n| CommandLine = /(-enc|-EncodedCommand|FromBase64String)/i\n| table([@timestamp, ComputerName, UserName, CommandLine, ParentBaseFileName])\n| sort(@timestamp, order=desc)"
+      "body": "#event_simpleName = ProcessRollup2\n| FileName = /^(powershell|pwsh)(\\.exe)?$/i\n| CommandLine = /\\s[-\\/]e(c|n[codeman]*)?\\s+\"?[a-z0-9+\\/=]{20,}|FromBase64String/i\n| groupBy([ParentBaseFileName, CommandLine], function=[count(as=Executions), count(aid, distinct=true, as=Hosts), collect([ComputerName, UserName], limit=10)])\n| sort(Hosts, order=asc)"
     },
     {
       "id": "crowdstrike-office-child",
-      "name": "Office applications spawning a shell",
+      "name": "CrowdStrike — Office applications spawning a shell",
       "group": "crowdstrike",
       "dialect": "logscale",
+      "description": "The classic malicious document chain. Very few legitimate reasons exist for Word or Excel to start a command interpreter.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
       "requiresIocs": false,
-      "body": "#event_simpleName = ProcessRollup2\n| ParentBaseFileName = /^(winword|excel|powerpnt|outlook)\\.exe$/i\n| FileName = /^(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32)\\.exe$/i\n| table([@timestamp, ComputerName, UserName, ParentBaseFileName, FileName, CommandLine])\n| sort(@timestamp, order=desc)"
+      "body": "#event_simpleName = ProcessRollup2\n| ParentBaseFileName = /^(winword|excel|powerpnt|outlook|onenote|mspub)\\.exe$/i\n| FileName = /^(powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32)\\.exe$/i\n| table([@timestamp, ComputerName, UserName, ParentBaseFileName, FileName, CommandLine])\n| sort(@timestamp, order=desc)"
     },
     {
       "id": "crowdstrike-run-keys",
-      "name": "Autorun registry keys modified",
+      "name": "CrowdStrike — Autorun registry keys modified",
       "group": "crowdstrike",
       "dialect": "logscale",
+      "description": "Autostart locations changed on the endpoint. Software updates write here too, so look for paths in user folders.",
+      "mitre": [
+        "T1547.001"
+      ],
       "requiresIocs": false,
-      "body": "#event_simpleName = /^(AsepValueUpdate|RegSystemConfigValueUpdate)$/\n| RegObjectName = /CurrentVersion\\\\Run/i\n| table([@timestamp, ComputerName, RegObjectName, RegValueName, RegStringValue])\n| sort(@timestamp, order=desc)"
+      "body": "#event_simpleName = /^AsepValueUpdate$/\n| RegObjectName = /CurrentVersion\\\\Run/i\n| table([@timestamp, ComputerName, RegObjectName, RegValueName, RegStringValue])\n| sort(@timestamp, order=desc)"
+    },
+    {
+      "id": "crowdstrike-lolbin-download",
+      "name": "CrowdStrike — Living off the land download",
+      "group": "crowdstrike",
+      "dialect": "logscale",
+      "description": "Signed Windows binaries given a remote address.",
+      "tags": [
+        "lolbin"
+      ],
+      "mitre": [
+        "T1105",
+        "T1218"
+      ],
+      "requiresIocs": false,
+      "body": "#event_simpleName = ProcessRollup2\n| FileName = /^(certutil|bitsadmin|mshta|regsvr32|rundll32|msiexec|curl)\\.exe$/i\n| CommandLine = /(https?|ftp):\\/\\//i\n| table([@timestamp, ComputerName, UserName, ParentBaseFileName, FileName, CommandLine])\n| sort(@timestamp, order=desc)"
+    },
+    {
+      "id": "crowdstrike-rmm-tools",
+      "name": "CrowdStrike — Remote management tools in use",
+      "group": "crowdstrike",
+      "dialect": "logscale",
+      "description": "Remote access software is a favourite foothold of ransomware affiliates. Anything your IT department does not own deserves a call.",
+      "tags": [
+        "rmm",
+        "ransomware"
+      ],
+      "mitre": [
+        "T1219.002"
+      ],
+      "requiresIocs": false,
+      "body": "#event_simpleName = ProcessRollup2\n| FileName = /^(anydesk|teamviewer|screenconnect.*|atera_?agent|splashtop.*|rustdesk|meshagent|netsupport|client32|supremo|quickassist)\\.exe$/i\n| groupBy([FileName, FilePath], function=[count(as=Executions), count(aid, distinct=true, as=Hosts), collect([ComputerName, UserName], limit=20)])\n| sort(Hosts, order=asc)"
+    },
+    {
+      "id": "crowdstrike-shadow-copies",
+      "name": "CrowdStrike — Shadow copies deleted or recovery disabled",
+      "group": "crowdstrike",
+      "dialect": "logscale",
+      "description": "Late stage ransomware behaviour. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
+      "requiresIocs": false,
+      "body": "#event_simpleName = ProcessRollup2\n| CommandLine = /vssadmin.*delete|wmic.*shadowcopy|bcdedit.*(recoveryenabled|bootstatuspolicy)|wbadmin.*delete/i\n| table([@timestamp, ComputerName, UserName, ParentBaseFileName, FileName, CommandLine])\n| sort(@timestamp, order=desc)"
     },
     {
       "id": "cortex-encoded-powershell",
-      "name": "PowerShell with an encoded command",
+      "name": "Cortex — PowerShell with an encoded command",
       "group": "cortex",
       "dialect": "xql",
+      "description": "Process starts of PowerShell with an encoded or Base64 decoded payload.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and action_process_image_name ~= \"(?i)powershell(\\.exe)?\"\n  and action_process_image_command_line ~= \"(?i)(-enc|-EncodedCommand|FromBase64String)\"\n| fields _time, agent_hostname, actor_effective_username, action_process_image_command_line\n| sort desc _time"
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and action_process_image_name ~= \"(?i)^(powershell|pwsh)(\\.exe)?$\"\n  and action_process_image_command_line ~= \"(?i)\\s[-/]e(c|n[codeman]*)?\\s+[a-z0-9+/=]{20,}|FromBase64String\"\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name, action_process_image_command_line\n| sort desc _time"
     },
     {
       "id": "cortex-office-child",
-      "name": "Office applications spawning a shell",
+      "name": "Cortex — Office applications spawning a shell",
       "group": "cortex",
       "dialect": "xql",
+      "description": "The classic malicious document chain. The comparison is lower-cased because image names keep the case found on disk.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
       "requiresIocs": false,
-      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and actor_process_image_name in (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\")\n  and action_process_image_name in (\"powershell.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\")\n| fields _time, agent_hostname, actor_process_image_name, action_process_image_name, action_process_image_command_line\n| sort desc _time"
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and lowercase(actor_process_image_name) in (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\", \"onenote.exe\")\n  and lowercase(action_process_image_name) in (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\", \"regsvr32.exe\")\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name, action_process_image_name, action_process_image_command_line\n| sort desc _time"
+    },
+    {
+      "id": "cortex-lolbin-download",
+      "name": "Cortex — Living off the land download",
+      "group": "cortex",
+      "dialect": "xql",
+      "description": "Signed Windows binaries given a remote address.",
+      "tags": [
+        "lolbin"
+      ],
+      "mitre": [
+        "T1105",
+        "T1218"
+      ],
+      "requiresIocs": false,
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and lowercase(action_process_image_name) in (\"certutil.exe\", \"bitsadmin.exe\", \"mshta.exe\", \"regsvr32.exe\", \"rundll32.exe\", \"msiexec.exe\", \"curl.exe\")\n  and action_process_image_command_line ~= \"(?i)(https?|ftp)://\"\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name, action_process_image_name, action_process_image_command_line\n| sort desc _time"
+    },
+    {
+      "id": "cortex-shadow-copies",
+      "name": "Cortex — Shadow copies deleted or recovery disabled",
+      "group": "cortex",
+      "dialect": "xql",
+      "description": "Late stage ransomware behaviour. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
+      "requiresIocs": false,
+      "body": "dataset = xdr_data\n| filter event_type = ENUM.PROCESS\n  and action_process_image_command_line ~= \"(?i)vssadmin.*delete|wmic.*shadowcopy|bcdedit.*(recoveryenabled|bootstatuspolicy)|wbadmin.*delete\"\n| fields _time, agent_hostname, actor_effective_username, actor_process_image_name, action_process_image_command_line\n| sort desc _time"
     },
     {
       "id": "elastic-failed-auth",
-      "name": "Failed authentications grouped by source",
+      "name": "Elastic — Failed authentications grouped by source",
       "group": "elastic",
       "dialect": "esql",
+      "description": "Many accounts from one address is a spray. The match operator is used because event.category can hold several values, which an equality check would skip.",
+      "mitre": [
+        "T1110"
+      ],
       "requiresIocs": false,
-      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - 24 hours\n| WHERE event.category == \"authentication\" AND event.outcome == \"failure\"\n| STATS failures = COUNT(*), accounts = COUNT_DISTINCT(user.name) BY source.ip\n| WHERE failures > 10\n| SORT failures DESC"
+      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - {{var:range}}\n| WHERE event.category : \"authentication\" AND event.outcome == \"failure\"\n| STATS failures = COUNT(*), accounts = COUNT_DISTINCT(user.name), last_seen = MAX(@timestamp) BY source.ip\n| WHERE failures > 10\n| SORT accounts DESC, failures DESC"
     },
     {
       "id": "elastic-encoded-powershell",
-      "name": "PowerShell with an encoded command",
+      "name": "Elastic — PowerShell with an encoded command",
       "group": "elastic",
       "dialect": "esql",
+      "description": "Regular expressions in ES|QL are case sensitive, so both fields are lower-cased first.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
       "requiresIocs": false,
-      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - 24 hours\n| WHERE process.name == \"powershell.exe\"\n| WHERE process.command_line RLIKE \"(?i).*(-enc|-encodedcommand|frombase64string).*\"\n| KEEP @timestamp, host.name, user.name, process.parent.name, process.command_line\n| SORT @timestamp DESC"
+      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - {{var:range}}\n| WHERE TO_LOWER(process.name) IN (\"powershell.exe\", \"pwsh.exe\")\n| WHERE TO_LOWER(process.command_line) RLIKE \".* [-/]e(c|n[codeman]*)? .*\" OR TO_LOWER(process.command_line) LIKE \"*frombase64string*\"\n| KEEP @timestamp, host.name, user.name, process.parent.name, process.command_line\n| SORT @timestamp DESC"
+    },
+    {
+      "id": "elastic-office-child",
+      "name": "Elastic — Office applications spawning a shell",
+      "group": "elastic",
+      "dialect": "esql",
+      "description": "The classic malicious document chain. Very few legitimate reasons exist for Word or Excel to start a command interpreter.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
+      "requiresIocs": false,
+      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - {{var:range}}\n| WHERE TO_LOWER(process.parent.name) IN (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\", \"onenote.exe\")\n| WHERE TO_LOWER(process.name) IN (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\", \"regsvr32.exe\")\n| KEEP @timestamp, host.name, user.name, process.parent.name, process.name, process.command_line\n| SORT @timestamp DESC"
     },
     {
       "id": "elastic-rare-parent-child",
-      "name": "Rare parent and child process pairs",
+      "name": "Elastic — Rare parent and child process pairs",
       "group": "elastic",
       "dialect": "esql",
-      "description": "Frequency analysis over process ancestry: the rare pairs are where the interesting things hide.",
+      "description": "Frequency analysis over process ancestry: the rare pairs are where the interesting things hide. Use a window of at least 7 days.",
+      "tags": [
+        "prevalence"
+      ],
+      "mitre": [
+        "T1204.002"
+      ],
       "requiresIocs": false,
-      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - 7 days\n| WHERE event.category == \"process\" AND event.type == \"start\"\n| STATS executions = COUNT(*), hosts = COUNT_DISTINCT(host.name)\n        BY process.parent.name, process.name\n| WHERE executions < 10\n| SORT executions ASC"
+      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - {{var:range}}\n| WHERE event.category : \"process\" AND event.type : \"start\"\n| STATS executions = COUNT(*), hosts = COUNT_DISTINCT(host.name), last_seen = MAX(@timestamp)\n        BY process.parent.name, process.name\n| WHERE executions < 10\n| SORT executions ASC"
+    },
+    {
+      "id": "elastic-shadow-copies",
+      "name": "Elastic — Shadow copies deleted or recovery disabled",
+      "group": "elastic",
+      "dialect": "esql",
+      "description": "Late stage ransomware behaviour. Treat every hit as an incident until proven otherwise.",
+      "tags": [
+        "ransomware"
+      ],
+      "mitre": [
+        "T1490"
+      ],
+      "requiresIocs": false,
+      "body": "FROM logs-*\n| WHERE @timestamp > NOW() - {{var:range}}\n| WHERE TO_LOWER(process.command_line) RLIKE \".*(vssadmin.*delete|wmic.*shadowcopy|bcdedit.*recoveryenabled|bcdedit.*bootstatuspolicy|wbadmin.*delete).*\"\n| KEEP @timestamp, host.name, user.name, process.parent.name, process.name, process.command_line\n| SORT @timestamp DESC"
+    },
+    {
+      "id": "qradar-failed-logins",
+      "name": "QRadar — Failed logins grouped by source",
+      "group": "qradar",
+      "dialect": "aql",
+      "description": "Uses the QRadar categories, so it covers every log source type at once. Change the LAST clause to widen the window.",
+      "mitre": [
+        "T1110"
+      ],
+      "requiresIocs": false,
+      "body": "SELECT sourceip, COUNT(*) AS failures, UNIQUECOUNT(username) AS accounts,\n       DATEFORMAT(MIN(starttime), 'yyyy-MM-dd HH:mm') AS first_seen, DATEFORMAT(MAX(starttime), 'yyyy-MM-dd HH:mm') AS last_seen\nFROM events\nWHERE CATEGORYNAME(category) ILIKE '%login%fail%'\nGROUP BY sourceip\nHAVING failures > 10\nORDER BY accounts DESC\nLAST 24 HOURS"
+    },
+    {
+      "id": "qradar-outbound-transfers",
+      "name": "QRadar — Largest outbound transfers",
+      "group": "qradar",
+      "dialect": "aql",
+      "description": "Flow data ranked by bytes sent from the inside to the internet. Backups to the cloud are the expected top of the list.",
+      "mitre": [
+        "T1048",
+        "T1567"
+      ],
+      "requiresIocs": false,
+      "body": "SELECT sourceip, destinationip, destinationport, SUM(sourcebytes) AS bytes_out, COUNT(*) AS flows\nFROM flows\nWHERE flowdirection = 'L2R'\nGROUP BY sourceip, destinationip, destinationport\nORDER BY bytes_out DESC\nLIMIT 100\nLAST 24 HOURS"
+    },
+    {
+      "id": "sentinelone-encoded-powershell",
+      "name": "SentinelOne — PowerShell with an encoded command",
+      "group": "sentinelone",
+      "dialect": "s1ql",
+      "description": "Deep Visibility query for PowerShell started with an encoded payload.",
+      "tags": [
+        "powershell"
+      ],
+      "mitre": [
+        "T1059.001",
+        "T1027.010"
+      ],
+      "requiresIocs": false,
+      "body": "EventType = \"Process Creation\" AND TgtProcName In Contains Anycase (\"powershell\", \"pwsh\") AND TgtProcCmdLine In Contains Anycase (\" -enc\", \" -ec \", \" -encodedcommand\", \"frombase64string\")"
+    },
+    {
+      "id": "sentinelone-office-child",
+      "name": "SentinelOne — Office applications spawning a shell",
+      "group": "sentinelone",
+      "dialect": "s1ql",
+      "description": "The classic malicious document chain, on process creation events.",
+      "tags": [
+        "phishing",
+        "office"
+      ],
+      "mitre": [
+        "T1204.002",
+        "T1566.001"
+      ],
+      "requiresIocs": false,
+      "body": "EventType = \"Process Creation\" AND SrcProcName In Contains Anycase (\"winword.exe\", \"excel.exe\", \"powerpnt.exe\", \"outlook.exe\", \"onenote.exe\") AND TgtProcName In Contains Anycase (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"rundll32.exe\", \"regsvr32.exe\")"
     }
   ]
 }
