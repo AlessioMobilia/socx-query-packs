@@ -66,7 +66,7 @@ DeviceProcessEvents
 `````
 
 **Front matter.** `id`, `vendor`, `dialect`, `version` and `license`; optionally
-`verified: false`, `hostnames`, `path-hint` and `console-note`. An unknown line
+`author`, `verified: false`, `hostnames`, `path-hint` and `console-note`. An unknown line
 is an error, so a typo cannot go unnoticed.
 
 **Parameters.** `<range|raw>` inserts the value as it is, `<device>` inserts it

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const KINDS = { ioc: "ioc", hunting: "standard" }
 const PACK_KEYS = [
-  "id", "vendor", "dialect", "version", "license", "verified",
+  "id", "vendor", "author", "dialect", "version", "license", "verified",
   "hostnames", "path-hint", "console-note"
 ]
 
@@ -287,6 +287,7 @@ export const parseDocument = (text, { file, kind }) => {
     name,
     description: packDescription,
     vendor: meta.vendor,
+    author: meta.author,
     dialect: meta.dialect,
     version: meta.version,
     license: meta.license,
@@ -322,10 +323,10 @@ const catalogueTable = (packs) => {
   ].join("\n")
 }
 
-// The index says "multiple" when most queries override the pack language.
+// The index says "multiple" when half of the queries or more override the pack language.
 const indexDialect = (pack) => {
   const overrides = pack.templates.filter((template) => template.dialect).length
-  return overrides > pack.templates.length / 2 ? "multiple" : pack.dialect
+  return overrides >= pack.templates.length / 2 ? "multiple" : pack.dialect
 }
 
 const readText = (path) => readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n")

@@ -37,10 +37,11 @@ description, its ATT&CK techniques and the full text.
 | Microsoft Sentinel | [18 queries](queries/hunting/sentinel.md) | [11 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/sentinel.md) |
 | Splunk | [20 queries](queries/hunting/splunk.md) | [12 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/splunk.md) |
 | Trend Vision One | — | [7 queries](https://github.com/AlessioMobilia/socx-query-packs/blob/main/queries/ioc/trend-vision-one.md) ⚠️ |
+| Log source health | [10 queries](queries/hunting/log-source-health.md) ⚠️ | — |
 | Chronicle, CrowdStrike, Cortex, Elastic | [24 queries](queries/hunting/multi-platform.md) ⚠️ | — |
 <!-- catalogue:end -->
 
-The last hunting document also covers IBM QRadar and SentinelOne. "Other
+The "Chronicle, CrowdStrike, Cortex, Elastic" hunts also cover IBM QRadar and SentinelOne. "Other
 platforms" covers SentinelOne, QRadar, Rapid7 InsightIDR, Sumo Logic, Devo,
 Securonix, ArcSight, NetWitness, Graylog, osquery, grep, ripgrep and PowerShell.
 

@@ -107,6 +107,15 @@
       "verified": true
     },
     {
+      "id": "log-source-health-standard",
+      "kind": "standard",
+      "name": "Log source health — Splunk and Microsoft Sentinel",
+      "dialect": "multiple",
+      "path": "packs/standard/log-source-health.json",
+      "templates": 10,
+      "verified": false
+    },
+    {
       "id": "multi-platform-standard",
       "kind": "standard",
       "name": "Chronicle, CrowdStrike, Cortex, Elastic — hunting playbook",
